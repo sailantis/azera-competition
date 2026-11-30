@@ -179,7 +179,7 @@ final class BenchController extends Controller
         }
 
         $this->view->setVars([
-            'title' => self::title('show'),
+            'title' => self::title('show', $item),
             'item'  => $item,
             'flash' => '',
         ]);
@@ -217,7 +217,7 @@ final class BenchController extends Controller
         $item->save();
 
         $this->view->setVars([
-            'title' => self::title('create'),
+            'title' => self::title('create', $item),
             'item'  => $item,
             'flash' => $existed ? 'updated' : 'created',
         ]);
@@ -290,7 +290,7 @@ final class BenchController extends Controller
         }
 
         $this->view->setVars([
-            'title' => self::title('showQb'),
+            'title' => self::title('showQb', $row),
             'item'  => $row,
             'flash' => '',
         ]);
@@ -336,13 +336,17 @@ final class BenchController extends Controller
                 ->perform();
         }
 
+        // The row the template renders, built once: the title names it and the
+        // view shows it, so the two cannot drift apart.
+        $item = (object) [
+            'id'         => self::SENTINEL_QB_ID,
+            'title'      => ($existed ? 'Updated QB Item ' : 'Created QB Item ') . $now,
+            'created_at' => $now,
+        ];
+
         $this->view->setVars([
-            'title' => self::title('createQb'),
-            'item'  => (object) [
-                'id'         => self::SENTINEL_QB_ID,
-                'title'      => ($existed ? 'Updated QB Item ' : 'Created QB Item ') . $now,
-                'created_at' => $now,
-            ],
+            'title' => self::title('createQb', $item),
+            'item'  => $item,
             'flash' => $existed ? 'updated' : 'created',
         ]);
     }
@@ -384,16 +388,26 @@ final class BenchController extends Controller
      * Keyed by the DISPATCHER's action name — `index`, `list`, `listFast`, … — because
      * that is both what selects `bench/<action>.volt` and what the old
      * template-keyed version had to be kept in sync with by hand. `list` and
-     * `listFast` share "Items", and `show`/`showQb` share "Item", so the rendered
-     * pages stay byte-comparable with the other six apps.
+     * `listFast` share "Items", and all four detail actions share "Item", so the
+     * rendered pages stay byte-comparable with the other six apps.
+     *
+     * The DETAIL actions are named after the row they are showing — "Item 999997"
+     * — because that is what the other six do and it is the one piece of the page
+     * that says which row this is. `create`/`createQb` used to fall through to
+     * `ucfirst()` and title the page "Create" / "CreateQb"; on those two actions
+     * the row is the sentinel the action just wrote, so it is read from `$item`
+     * rather than from the dispatcher, which carries no id on a POST.
      */
-    private static function title(string $action): string
+    private static function title(string $action, object|null $item = null): string
     {
+        if ($item !== null && isset($item->id)) {
+            return 'Item ' . $item->id;
+        }
+
         return match ($action) {
             'index'                      => 'Welcome',
             'list', 'listFast', 'listQb' => 'Items',
-            'show', 'showQb'             => 'Item',
-            default                      => ucfirst($action),
+            default                      => 'Item',
         };
     }
 

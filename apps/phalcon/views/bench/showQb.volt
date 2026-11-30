@@ -7,7 +7,7 @@
 <table>
     <tbody>
         <tr>
-            <th>#</th>
+            <th>ID</th>
             <td>{{ item.id|e }}</td>
         </tr>
         <tr>
@@ -17,6 +17,18 @@
         <tr>
             <th>Created</th>
             <td>{{ item.created_at|e }}</td>
+        </tr>
+        <tr>
+            <th>Status</th>
+            <td>
+                {% if item.id % 100 == 0 %}
+                <span class="badge">Pinned</span>
+                {% elseif item.id % 10 == 0 %}
+                <span class="badge">Featured</span>
+                {% else %}
+                <span class="badge">Standard</span>
+                {% endif %}
+            </td>
         </tr>
     </tbody>
 </table>

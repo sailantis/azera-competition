@@ -5,11 +5,13 @@
   "repositories": [
     {
       "type": "path",
-      "url": "../clarity-engine"
+      "url": "../clarity-engine*",
+      "canonical": false
     },
     {
       "type": "path",
-      "url": "../azera-framework"
+      "url": "../azera-framework*",
+      "canonical": false
     }
   ],
   "require": {
