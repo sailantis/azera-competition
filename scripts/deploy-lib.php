@@ -1190,7 +1190,7 @@ function workerLogTail(?string $logPath, int $lines = 25): string
 function runHttpBench(string $root, string $server, string $appKey, string $baseUrl, int $itersPerRun, int $runs, string $tmpJson, string $extraArgs = '', string $phpCli = ''): void
 {
     echo "  benchmarking {$server}/{$appKey} @ {$baseUrl}...\n";
-    shellRun(sprintf(
+    $cmd = sprintf(
         'cd %s && %s scripts/http-bench.php --server=%s --app=%s --base-url=%s --iterations-per-run=%d --runs=%d --out-json=%s %s',
         escapeshellarg($root),
         $phpCli !== '' ? escapeshellarg($phpCli) : 'php',
@@ -1201,7 +1201,84 @@ function runHttpBench(string $root, string $server, string $appKey, string $base
         $runs,
         escapeshellarg($tmpJson),
         $extraArgs
-    ), "http-bench {$server}/{$appKey}");
+    );
+
+    // Bounded, and LIVENESS-CHECKED. This block used to be a plain exec().
+    //
+    // What that cost: on 2026-12-02 the spiral arm hung for ~35 minutes with no
+    // progress in the log, because its FPM pool is `pm.max_children = 1` and the
+    // single worker wedged in sqlite3WalClose at request shutdown. exec() waits
+    // forever for the child, the child waits forever for one response (curl has
+    // no timeout), and the orchestrator cannot tell that apart from slow work —
+    // so it sat there. The per-request timeout is the first line of defence; a
+    // pool whose only worker is stuck never even reaches it, because the request
+    // is QUEUED behind the stuck one.
+    //
+    // So the child runs in the background and this loop watches the endpoint.
+    // A block that stops answering is a wedged worker, not a measurement, and it
+    // is better to abort the run than to publish a fragment of it.
+    $log = "{$root}/temp/http-bench-{$server}-{$appKey}.log";
+    @unlink($log);
+    $null = DIRECTORY_SEPARATOR === '\\' ? 'NUL' : '/dev/null';
+    exec(sprintf('%s > %s 2>&1 & echo $!', $cmd, escapeshellarg($log)), $pidOut, $rc);
+    $pid = trim((string) ($pidOut[0] ?? ''));
+    if ($rc !== 0 || $pid === '') {
+        fwrite(STDERR, "[run-http] could not start http-bench for {$server}/{$appKey}\n");
+        exit(1);
+    }
+
+    require_once __DIR__ . '/bench-lib.php';
+
+    $deadline      = microtime(true) + max(120, $itersPerRun * $runs * 0.05);
+    $lastHealthy   = microtime(true);
+    $stallSeconds  = 90;
+    while (true) {
+        // `kill -0` succeeds while the pid exists; the harness reaps nothing, so
+        // a finished child leaves an unreaped pid only until this process exits.
+        exec(sprintf('kill -0 %d 2>/dev/null', (int) $pid), $probe, $alive);
+        if ($alive !== 0) {
+            break;
+        }
+        if (microtime(true) > $deadline) {
+            exec(sprintf('kill -9 %d 2>/dev/null', (int) $pid));
+            echo "  http-bench exceeded its deadline; log tail:\n" . benchTail($log) . "\n";
+            exit(1);
+        }
+        // Liveness: a healthy bench answers within the request timeout, so a
+        // request that hangs here means the pool is wedged.
+        $t0 = microtime(true);
+        try {
+            httpRequest($baseUrl, 'GET', '/echo');
+            $lastHealthy = microtime(true);
+        } catch (RuntimeException $e) {
+            if (microtime(true) - $lastHealthy > $stallSeconds) {
+                exec(sprintf('kill -9 %d 2>/dev/null', (int) $pid));
+                fwrite(STDERR, "[run-http] {$server}/{$appKey} stopped answering for "
+                    . $stallSeconds . "s — a wedged worker, not a slow one. Aborting rather than\n"
+                    . "  publishing a fragment. Log tail:\n" . benchTail($log) . "\n");
+                exit(1);
+            }
+        }
+        usleep(500_000);
+    }
+
+    $exited = '';
+    exec(sprintf('cat %s', escapeshellarg($log)), $exitedLines, $catRc);
+    $exited = implode("\n", $exitedLines);
+    if (!is_file($tmpJson)) {
+        fwrite(STDERR, "[run-http] http-bench for {$server}/{$appKey} produced no results:\n"
+            . $exited . "\n");
+        exit(1);
+    }
+    echo $exited === '' ? '' : "  http-bench log:\n" . $exited . "\n";
+}
+
+/** The tail of a file for an error message ('' when it is missing). */
+function benchTail(string $path, int $lines = 20): string
+{
+    $all = @file($path, FILE_IGNORE_NEW_LINES) ?: [];
+
+    return $all === [] ? "  (no log at {$path})" : '  ' . implode("\n  ", array_slice($all, -$lines));
 }
 
 // --- Floors --------------------------------------------------------------------------------

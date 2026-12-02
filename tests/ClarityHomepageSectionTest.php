@@ -16,13 +16,13 @@ use PHPUnit\Framework\TestCase;
  * from the Azera section — the parts that made a second generator necessary
  * rather than a flag on the first:
  *
- *  1. ONE PAGE, THREE CHARTS. The section publishes the `mixed` page only, and
- *     refuses a dataset that did not measure it rather than falling back to a
- *     different shape's numbers under the same heading.
- *  2. NO SWITCH. There are no routes to switch between, so the partial must not
- *     emit `data-bench-panels`: bench-switch.ts would find one panel and one tab
- *     count of zero and leave the section inert — which is harmless today but
- *     would turn a future second panel into a silently broken strip.
+ *  1. THREE PAGES, ONE SWITCH. The section publishes the `mixed`, `entities` and
+ *     `sample` shapes as switchable panels, and refuses a dataset that measured
+ *     none of them rather than falling back to a different shape's numbers under
+ *     the same heading. A page the dataset lacks is dropped from the strip.
+ *  2. A PROGRESSIVE SWITCH. Every panel is rendered visible and the strip is
+ *     driven only by bench-switch.ts, so a reader without JS sees the shapes
+ *     stacked rather than a dead control. Tabs and panels must be one-for-one.
  *  3. PROVENANCE AND ALT TEXT, from the dataset. Every chart names the page it
  *     measured, and the alt text carries the same medians the rows carry.
  */
@@ -54,90 +54,128 @@ final class ClarityHomepageSectionTest extends TestCase
         return \veLoadDataset(self::DATASET);
     }
 
-    /** @return list<array<string,mixed>> */
-    private function rows(): array
+    /** @return array<string,list<array<string,mixed>>> page => rows, in CH_PAGES order */
+    private function rowsByPage(array $results): array
     {
-        return \veRowsForPage($this->dataset()[1], \CH_PAGE);
+        $out = [];
+        foreach (\CH_PAGES as $page) {
+            $rows = \veRowsForPage($results, $page);
+            if ($rows !== []) {
+                $out[$page] = $rows;
+            }
+        }
+
+        return $out;
     }
 
     private function section(): string
     {
         [$env, $results] = $this->dataset();
-        $rows = \veRowsForPage($results, \CH_PAGE);
+        $byPage = $this->rowsByPage($results);
 
-        return \chSection($env, $rows, '/x', \chCharts($env, $rows));
+        return \chSection($env, $byPage, '/x', \chCharts($env, $byPage));
     }
 
-    // -- 1. One page, three charts ------------------------------------------
+    // -- 1. Three pages, one switch -----------------------------------------
 
-    public function testTheSectionDrawsTheMixedPage(): void
+    public function testTheSectionDrawsEveryPublishedPage(): void
     {
-        self::assertSame('mixed', \CH_PAGE);
-        self::assertNotSame([], $this->rows(), 'the canonical dataset lost its mixed rows');
+        self::assertSame(['mixed', 'entities', 'sample'], \CH_PAGES);
+        [$env, $results] = $this->dataset();
+        self::assertSame(
+            \CH_PAGES,
+            array_keys($this->rowsByPage($results)),
+            'the canonical dataset no longer carries every page the section publishes'
+        );
     }
 
     public function testEveryChartIsNamedForThePageItMeasured(): void
     {
         [$env, $results] = $this->dataset();
-        $charts = \chCharts($env, \veRowsForPage($results, \CH_PAGE));
+        $byPage = $this->rowsByPage($results);
+        $charts = \chCharts($env, $byPage);
 
+        self::assertSame(\CH_PAGES, array_keys($charts), 'every page draws a chart set');
+        foreach ($charts as $page => $byKind) {
+            self::assertSame(
+                ['render-time', 'warm-cost', 'memory'],
+                array_keys($byKind),
+                "the three figures the {$page} page publishes"
+            );
+            foreach ($byKind as $kind => $svg) {
+                self::assertStringContainsString(
+                    \vePageLabel($page),
+                    $svg,
+                    "the {$page} {$kind} chart does not name the page it measured"
+                );
+            }
+        }
+    }
+
+    public function testAChartFileIsNamedForThePageSoPagesCannotCollide(): void
+    {
+        $seen = [];
+        foreach (\CH_PAGES as $page) {
+            foreach (\chChartOrder() as $kind) {
+                $file = \chChartFile($page, $kind);
+                self::assertStringStartsWith('homepage-', $file);
+                self::assertStringContainsString($page, $file, "the {$page}/{$kind} filename does not carry the page");
+                self::assertArrayNotHasKey($file, $seen, "two chart files collide on {$file}");
+                $seen[$file] = true;
+            }
+        }
+    }
+
+    // -- 2. A progressive switch --------------------------------------------
+
+    public function testTheSectionEmitsASwitchOneForOneWithItsPanels(): void
+    {
+        $section = $this->section();
+
+        self::assertStringContainsString('data-bench-panels', $section);
+        self::assertStringContainsString('role="tablist"', $section);
         self::assertSame(
-            ['render-time', 'warm-cost', 'memory'],
-            array_keys($charts),
-            'the three figures the section publishes'
+            preg_match_all('/class="bench-tab"/', $section),
+            preg_match_all('/class="bench-panel"/', $section),
+            'bench-switch.ts refuses a strip whose tabs and panels do not match one-for-one'
         );
-        foreach ($charts as $kind => $svg) {
-            self::assertStringContainsString(
-                \vePageLabel(\CH_PAGE),
-                $svg,
-                "the {$kind} chart does not name the page it measured"
-            );
+        // Every panel's aria-controls must resolve to a tab in the same strip.
+        preg_match_all('/id="([^"]+)-tab" aria-controls="([^"]+)"/', $section, $m, PREG_SET_ORDER);
+        self::assertNotEmpty($m, 'no tab/panel relationship found');
+        foreach ($m as $pair) {
+            self::assertSame($pair[1], $pair[2], 'a tab controls a different panel than its name says');
         }
     }
 
-    public function testAChartFileIsNamedForThePageSoASecondPageCannotCollide(): void
-    {
-        foreach (\chChartMeta() as $kind => $meta) {
-            self::assertStringContainsString(
-                \CH_PAGE,
-                $meta['file'],
-                "the {$kind} chart's filename does not carry the page"
-            );
-            self::assertStringStartsWith('homepage-', $meta['file']);
-        }
-    }
-
-    // -- 2. No switch -------------------------------------------------------
-
-    public function testTheSectionEmitsNoSwitchMarkup(): void
+    public function testTheSectionHidesNothingAtRenderTime(): void
     {
         $section = $this->section();
 
-        self::assertStringNotContainsString(
-            'data-bench-panels',
-            $section,
-            'the Clarity section has no routes to switch between; a strip here would never be driven'
-        );
-        self::assertStringNotContainsString('bench-tab', $section);
-        self::assertStringNotContainsString('role="tablist"', $section);
-    }
-
-    public function testTheSectionHidesNothing(): void
-    {
-        $section = $this->section();
-
+        // The switch is progressive: the markup shows every panel and only the
+        // script may hide one. A hidden panel here would be invisible to a
+        // reader whose bundle failed to load.
         self::assertStringNotContainsString('bench-hidden', $section);
         self::assertDoesNotMatchRegularExpression('/\shidden[\s>=]/', $section);
+    }
+
+    public function testTheFirstAcceptedPanelIsTheSelectedTab(): void
+    {
+        $section = $this->section();
+
+        // Exactly one tab is selected, and it is the first: a selected tab that
+        // was already dropped would leave the strip with none.
+        self::assertSame(1, substr_count($section, 'aria-selected="true"'));
+        $firstTab = strpos($section, 'class="bench-tab"');
+        $selected = strpos($section, 'aria-selected="true"');
+        $secondTab = strpos($section, 'class="bench-tab"', $firstTab + 1);
+        self::assertTrue($selected > $firstTab && $selected < $secondTab, 'the selected tab is not the first');
     }
 
     // -- 3. Provenance and alt text -----------------------------------------
 
     public function testEveryTileNamesItsFigureAndSaysWhatItMeasures(): void
     {
-        [$env, $results] = $this->dataset();
-        $rows   = \veRowsForPage($results, \CH_PAGE);
-        $charts = \chCharts($env, $rows);
-        $section = \chSection($env, $rows, '/x', $charts);
+        $section = $this->section();
 
         foreach (\chChartMeta() as $kind => $meta) {
             self::assertStringContainsString(\chEscape($meta['title']), $section, "no tile for {$kind}");
@@ -149,11 +187,20 @@ final class ClarityHomepageSectionTest extends TestCase
                 "the {$kind} tile's note states a measured figure"
             );
         }
+        // Same rule for the per-panel description, which is live text too.
+        foreach (\chPageMeta() as $page => $meta) {
+            self::assertDoesNotMatchRegularExpression(
+                '/\d+(?:[.,]\d+)?\s*(?:ms|MB)\b/',
+                $meta['about'],
+                "the {$page} panel's description states a measured figure"
+            );
+        }
     }
 
     public function testTheAltTextRepeatsTheMeasuredMedians(): void
     {
-        $rows = $this->rows();
+        [$env, $results] = $this->dataset();
+        $rows = $this->rowsByPage($results)['mixed'];
         $clarity = null;
         foreach ($rows as $row) {
             if (($row['engine'] ?? '') === 'clarity') {
@@ -174,7 +221,8 @@ final class ClarityHomepageSectionTest extends TestCase
 
     public function testTheAltTextIsOrderedByTheFigureItQuotes(): void
     {
-        $rows = $this->rows();
+        [$env, $results] = $this->dataset();
+        $rows = $this->rowsByPage($results)['mixed'];
         $alt  = \chAltText('render-time', $rows);
 
         // Pull "Label 1.234 ms median" pairs in the order the sentence states
@@ -277,6 +325,28 @@ final class ClarityHomepageSectionTest extends TestCase
     public function testTheRenderedSectionIsDeterministic(): void
     {
         self::assertSame($this->section(), $this->section());
+    }
+
+    /**
+     * A page the dataset did not measure is dropped from the strip.
+     *
+     * The fallback that matters is the one that does NOT happen: a missing page
+     * must never be filled with another page's numbers under its heading. The
+     * strip simply loses that tab, and the remaining tabs stay one-for-one with
+     * their panels so bench-switch.ts still drives them.
+     */
+    public function testAPageTheDatasetLacksIsDroppedRatherThanFabricated(): void
+    {
+        [$env, $results] = $this->dataset();
+        $full = $this->rowsByPage($results);
+        $partial = $full;
+        unset($partial['entities']);
+
+        $section = \chSection($env, $partial, '/x', \chCharts($env, $partial));
+
+        self::assertSame(2, preg_match_all('/class="bench-tab"/', $section));
+        self::assertSame(2, preg_match_all('/class="bench-panel"/', $section));
+        self::assertStringNotContainsString('bench-clarity-entities', $section, 'a dropped page left a panel behind');
     }
 
     /**

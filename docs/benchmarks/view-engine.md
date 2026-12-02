@@ -8,9 +8,9 @@ Seven engines render **the same pages** — a layout, an included partial, a loo
 
 **Method** — Steady-state timings: the render loop for each (engine, page) cell runs in its own fresh process against a warm cache: one untimed warm-up render, then runs x iterations-per-run timed renders. No order: each (engine, page) cell is measured in its own process, so measurement order cannot affect a cell. The first render was measured as one render in a fresh process with a cold template cache: engine class loading, template compile, cache write and one render.
 
-**Engines** — Clarity dev-main (v0.4.2) · NativeEngine (Azera) dev-main (v0.4.1-5-gf9b2de0) · Plates 3.6.0 · Blade 12.69.2 · Twig 3.27.0 · Stempler 3.17.2 · Latte 3.1.6
+**Engines** — Clarity dev-main (v0.7.0) · NativeEngine (Azera) dev-main (v0.7.0) · Plates 3.6.0 · Blade 12.69.2 · Twig 3.27.0 · Stempler 3.17.2 · Latte 3.1.6
 
-_Measured 2026-11-12T15:15:49+00:00_
+_Measured 2026-12-02T05:50:38+00:00_
 
 ## Scalars
 
@@ -42,13 +42,13 @@ Generated from the same rows the charts are drawn from. Rows are ordered by medi
 
 | Engine | First render (ms) | Mean (ms) | Median (ms) | Min (ms) | p95 (ms) | Retained (MB) | Peak (MB) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Native | 1.465 | 0.403 | 0.394 | 0.374 | 0.454 | 1.61 | 2.15 |
-| Clarity | 24.361 | 0.414 | 0.404 | 0.383 | 0.468 | 2.29 | 2.60 |
-| Plates | 3.809 | 0.431 | 0.421 | 0.400 | 0.487 | 1.68 | 2.56 |
-| Stempler | 60.995 | 0.432 | 0.422 | 0.400 | 0.485 | 2.42 | 2.84 |
-| Latte | 86.525 | 0.624 | 0.603 | 0.577 | 0.714 | 2.88 | 8.56 |
-| Blade | 40.053 | 0.667 | 0.643 | 0.609 | 0.774 | 3.01 | 3.49 |
-| Twig | 59.394 | 1.055 | 1.027 | 0.985 | 1.179 | 2.93 | 3.62 |
+| Clarity | 25.747 | 0.355 | 0.345 | 0.326 | 0.405 | 2.28 | 2.68 |
+| Native | 1.605 | 0.406 | 0.394 | 0.372 | 0.466 | 1.61 | 2.15 |
+| Plates | 3.643 | 0.436 | 0.423 | 0.400 | 0.502 | 1.68 | 2.57 |
+| Stempler | 58.702 | 0.438 | 0.425 | 0.400 | 0.503 | 2.42 | 2.84 |
+| Latte | 85.970 | 0.626 | 0.603 | 0.577 | 0.719 | 2.88 | 8.56 |
+| Blade | 39.701 | 0.665 | 0.644 | 0.609 | 0.764 | 3.01 | 3.49 |
+| Twig | 65.207 | 1.066 | 1.035 | 0.986 | 1.224 | 2.93 | 3.62 |
 
 ## Mixed — another rendering shape
 
@@ -68,13 +68,13 @@ Rendering the heavy page: 20 flat variables each read twice (as text and as a da
 
 | Engine | First render (ms) | Mean (ms) | Median (ms) | Min (ms) | p95 (ms) | Retained (MB) | Peak (MB) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Native | 1.735 | 0.311 | 0.304 | 0.290 | 0.351 | 1.73 | 2.79 |
-| Clarity | 34.071 | 0.312 | 0.304 | 0.290 | 0.352 | 2.43 | 3.19 |
-| Stempler | 80.558 | 0.332 | 0.324 | 0.309 | 0.373 | 2.59 | 3.26 |
-| Plates | 4.852 | 0.349 | 0.340 | 0.320 | 0.393 | 1.80 | 2.65 |
-| Latte | 116.467 | 0.454 | 0.438 | 0.416 | 0.515 | 3.02 | 11.15 |
-| Blade | 39.354 | 0.562 | 0.552 | 0.514 | 0.632 | 3.13 | 3.46 |
-| Twig | 93.544 | 0.626 | 0.609 | 0.583 | 0.704 | 3.09 | 4.75 |
+| Clarity | 40.999 | 0.279 | 0.271 | 0.256 | 0.319 | 2.40 | 3.82 |
+| Native | 1.720 | 0.313 | 0.305 | 0.289 | 0.355 | 1.73 | 2.79 |
+| Stempler | 83.909 | 0.335 | 0.326 | 0.308 | 0.383 | 2.59 | 3.26 |
+| Plates | 4.826 | 0.352 | 0.342 | 0.320 | 0.401 | 1.80 | 2.65 |
+| Latte | 120.259 | 0.456 | 0.439 | 0.416 | 0.519 | 3.02 | 11.15 |
+| Blade | 39.373 | 0.568 | 0.557 | 0.514 | 0.648 | 3.13 | 3.46 |
+| Twig | 91.195 | 0.631 | 0.612 | 0.581 | 0.721 | 3.09 | 4.75 |
 
 ## Objects — another rendering shape
 
@@ -94,13 +94,13 @@ Rendering objects instead of scalars: two properties, a nested object, a nullabl
 
 | Engine | First render (ms) | Mean (ms) | Median (ms) | Min (ms) | p95 (ms) | Retained (MB) | Peak (MB) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Clarity | 24.994 | 0.101 | 0.097 | 0.093 | 0.120 | 2.31 | 2.71 |
-| Native | 1.217 | 0.106 | 0.100 | 0.096 | 0.128 | 1.64 | 2.15 |
-| Plates | 3.647 | 0.116 | 0.109 | 0.105 | 0.142 | 1.70 | 2.15 |
-| Stempler | 65.374 | 0.120 | 0.115 | 0.109 | 0.141 | 2.46 | 2.88 |
-| Latte | 95.730 | 0.246 | 0.236 | 0.226 | 0.283 | 2.91 | 8.33 |
-| Blade | 38.039 | 0.264 | 0.256 | 0.242 | 0.307 | 3.03 | 3.34 |
-| Twig | 66.078 | 0.416 | 0.405 | 0.382 | 0.479 | 2.99 | 3.26 |
+| Clarity | 26.301 | 0.084 | 0.080 | 0.077 | 0.103 | 2.30 | 2.78 |
+| Native | 1.329 | 0.105 | 0.100 | 0.096 | 0.126 | 1.64 | 2.15 |
+| Plates | 3.671 | 0.114 | 0.109 | 0.105 | 0.137 | 1.70 | 2.15 |
+| Stempler | 66.292 | 0.121 | 0.115 | 0.109 | 0.147 | 2.46 | 2.88 |
+| Latte | 100.531 | 0.248 | 0.238 | 0.225 | 0.289 | 2.91 | 8.33 |
+| Blade | 38.910 | 0.266 | 0.257 | 0.243 | 0.313 | 3.03 | 3.34 |
+| Twig | 67.376 | 0.417 | 0.403 | 0.380 | 0.486 | 2.99 | 3.26 |
 
 ## Objects as arrays — another rendering shape
 
@@ -120,13 +120,13 @@ Rendering the same content in the same order with the same values held as nested
 
 | Engine | First render (ms) | Mean (ms) | Median (ms) | Min (ms) | p95 (ms) | Retained (MB) | Peak (MB) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Clarity | 24.175 | 0.105 | 0.100 | 0.097 | 0.123 | 2.37 | 2.67 |
-| Native | 1.597 | 0.107 | 0.102 | 0.097 | 0.127 | 1.69 | 2.15 |
-| Plates | 3.650 | 0.116 | 0.110 | 0.105 | 0.143 | 1.76 | 2.15 |
-| Stempler | 64.563 | 0.122 | 0.117 | 0.112 | 0.144 | 2.51 | 2.93 |
-| Latte | 94.190 | 0.250 | 0.239 | 0.228 | 0.289 | 2.97 | 8.40 |
-| Blade | 39.939 | 0.267 | 0.259 | 0.245 | 0.309 | 3.09 | 3.39 |
-| Twig | 64.091 | 0.359 | 0.350 | 0.328 | 0.411 | 3.04 | 3.31 |
+| Clarity | 25.940 | 0.086 | 0.081 | 0.079 | 0.107 | 2.36 | 3.05 |
+| Native | 1.490 | 0.107 | 0.102 | 0.097 | 0.129 | 1.69 | 2.15 |
+| Plates | 3.632 | 0.115 | 0.109 | 0.105 | 0.137 | 1.76 | 2.15 |
+| Stempler | 65.607 | 0.124 | 0.118 | 0.112 | 0.148 | 2.51 | 2.93 |
+| Latte | 93.821 | 0.251 | 0.241 | 0.228 | 0.295 | 2.97 | 8.40 |
+| Blade | 38.390 | 0.270 | 0.261 | 0.246 | 0.318 | 3.09 | 3.39 |
+| Twig | 63.144 | 0.358 | 0.347 | 0.327 | 0.417 | 3.04 | 3.31 |
 
 ### What the columns are
 

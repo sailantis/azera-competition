@@ -80,6 +80,15 @@ param(
     # one. That is exactly what a before/after measurement needs to avoid: the
     # two runs are the two halves of the comparison and both must survive.
     [string]$VeTag = '',
+    # Extra `-d` ini overrides for the harness AND every child it spawns, e.g.
+    # 'opcache.jit=disable,opcache.jit_buffer_size=0' for a JIT-off arm.
+    #
+    # Without this a JIT A/B is impossible: run.php measures each cell in a CHILD
+    # spawned with an explicit `-d opcache.enable_cli=1`, so a parent's
+    # `php -d opcache.jit=...` never reaches the measured code. And the dataset
+    # name must state the arm, or a JIT-off run and a JIT-on run land under names
+    # that differ only by timestamp.
+    [string]$VeIni = '',
     # Probes per endpoint for the -MemOnly pass. Stated rather than defaulted
     # in two places: whatever is sent is recorded per dataset row.
     [int]$MemRepeats = 10,
@@ -752,6 +761,16 @@ function Invoke-ViewEngineRun {
     $tagPart = if ($VeTag -ne '') { "-$VeTag" } else { '' }
     $prefix = "results/view-engine-$stamp$tagPart-$($VeIterations)x$($VeRuns)-items$($VeItems)"
 
+    # The ini overrides, as a single shell word so an empty value cannot leave a
+    # dangling line continuation in the payload below.
+    $veIniArg = if ($VeIni -ne '') {
+        if ($VeIni -notmatch '^[A-Za-z0-9_.=,-]+$') {
+            throw "VeIni contains characters that would need shell quoting: '$VeIni'"
+        }
+        "--php-ini=$VeIni"
+    }
+    else { '' }
+
     $payload = @"
 #!/usr/bin/env bash
 set -euo pipefail
@@ -779,7 +798,7 @@ php -d opcache.enable_cli=1 benchmarks/view-engine/run.php \
   --engines=$VeEngines \
   --iterations-per-run=$VeIterations \
   --runs=$VeRuns \
-  --items=$VeItems \
+  --items=$VeItems $veIniArg \
   --out=$prefix
 
 echo

@@ -60,12 +60,25 @@ require_once __DIR__ . '/view-engine-report.php';
 // -----------------------------------------------------------------------------
 
 /**
- * The one measured page this section publishes.
+ * The measured pages this section publishes, in tab order.
  *
- * Named rather than hardcoded into each call so a second page is one edit here
- * plus one row in chChartMeta()'s file names.
+ * THREE SHAPES, ONE SECTION. They are not interchangeable views of one number:
+ * each changes what a render actually costs, so together they answer "how does
+ * this engine behave on the page I am writing" rather than "who wins one
+ * synthetic page". The order is deliberate — the heavy page leads, because its
+ * per-access cost is what separates the engines and it was the honest headline
+ * before this section had a switch; Objects is the shape most real templates
+ * are; Scalars closes it as the baseline the other two are read against.
+ *
+ * `sample` is FROZEN: every previously published Clarity figure was measured on
+ * it, so showing it here keeps this section comparable with the archive.
+ *
+ * Adding a page here is one edit plus its row in chPageMeta(); every chart file
+ * name carries its page, so a fourth cannot collide. A page the dataset did not
+ * measure is DROPPED rather than rendered as an empty tab — bench-switch.ts
+ * requires tabs and panels one-for-one before it drives a section at all.
  */
-const CH_PAGE = 'mixed';
+const CH_PAGES = ['mixed', 'entities', 'sample'];
 
 /** Where the homepage serves the generated charts from (URL, not a path). */
 const CH_CHART_URL = '/assets/images/clarity/benchmarks';
@@ -101,7 +114,7 @@ function chChartMeta(): array
         // because the two facts a reader needs together are how fast an engine
         // usually is (the dot) and how steady it is (the caps).
         'render-time' => [
-            'file'  => 'homepage-' . CH_PAGE . '-render-time.svg',
+            'file'  => 'homepage-%s-render-time.svg',
             'title' => 'Time per render',
             'mode'  => 'steady state',
             'note'  => 'Every render of the same page is measured: the dot is the median, the caps the '
@@ -111,20 +124,58 @@ function chChartMeta(): array
         // a compiling engine from an include, and Clarity's own claim — compile
         // once, then straight PHP — is only legible beside it.
         'warm-cost' => [
-            'file'  => 'homepage-' . CH_PAGE . '-warm-cost.svg',
+            'file'  => 'homepage-%s-warm-cost.svg',
             'title' => 'First render',
             'mode'  => 'cold template cache',
             'note'  => 'The first request after a deploy: engine classes load, the template compiles, the '
                 . 'cache is written and the page renders once.',
         ],
         'memory' => [
-            'file'  => 'homepage-' . CH_PAGE . '-memory.svg',
+            'file'  => 'homepage-%s-memory.svg',
             'title' => 'Memory per run',
             'mode'  => 'retained heap',
             'note'  => 'The heap a whole run still holds after a garbage collection, and the run\'s '
                 . 'high-water mark, each read in its own fresh process.',
         ],
     ];
+}
+
+/**
+ * One published page: the tab label and the sentence that says what it renders.
+ *
+ * The `about` text is LIVE TEXT inside its panel, in the Azera section's slot,
+ * and it must not state a figure for the same reason the tile notes must not:
+ * a number typed into a sentence is recomputed by nothing.
+ *
+ * @return array<string,array{label:string,about:string}>
+ */
+function chPageMeta(): array
+{
+    return [
+        'mixed' => [
+            'label' => 'Mixed',
+            'about' => 'The heavy page: a block of flat values each emitted twice — once as text, once '
+                . 'in an attribute — and a table of rows with six fields each, every value HTML-special '
+                . 'so the escaping path does real work in both contexts.',
+        ],
+        'entities' => [
+            'label' => 'Objects',
+            'about' => 'Objects instead of scalars: two properties, a nested object, a nullable property '
+                . 'behind a default, and an array inside an object — the shape most real templates are, '
+                . 'and the only page where property access itself is on the clock.',
+        ],
+        'sample' => [
+            'label' => 'Scalars',
+            'about' => 'A loop over scalars with a filter and a nested loop: the smallest page, and the '
+                . 'baseline the two above are read against.',
+        ],
+    ];
+}
+
+/** A page's chart filename, from the page-independent template in chChartMeta(). */
+function chChartFile(string $page, string $kind): string
+{
+    return sprintf(chChartMeta()[$kind]['file'], $page);
 }
 
 /** The chart kinds in reading order. */
@@ -206,7 +257,17 @@ function chEntrantPhrase(array $rows): string
  * @param list<array<string,mixed>> $rows rows of ONE page (see veRowsForPage)
  * @return array<string,string> chart kind => SVG
  */
-function chCharts(array $env, array $rows): array
+/**
+ * Draw every page's three charts.
+ *
+ * Keyed by page first, then kind, because the same three figures are drawn once
+ * per rendering shape and a caller must not be able to pair one page's bars with
+ * another page's numbers — the keys make that mismatch unrepresentable.
+ *
+ * @param list<list<array<string,mixed>>> $rowsByPage page => rows, in CH_PAGES order
+ * @return array<string,array<string,string>> page => kind => SVG
+ */
+function chCharts(array $env, array $rowsByPage): array
 {
     $tmp = sys_get_temp_dir() . '/clarity-homepage-' . bin2hex(random_bytes(6));
     if (!mkdir($tmp, 0777, true) && !is_dir($tmp)) {
@@ -215,26 +276,29 @@ function chCharts(array $env, array $rows): array
 
     $out = [];
     try {
-        $keys = [
-            'render-time' => veRenderTimeChart($rows, $env, $tmp, CH_PAGE),
-            'warm-cost'   => veWarmCostChart($rows, $env, $tmp, CH_PAGE),
-            'memory'      => veMemoryChart($rows, $env, $tmp, CH_PAGE),
-        ];
-        foreach ($keys as $kind => $key) {
-            // An empty key means the function declined to draw — a dataset that
-            // lacks the columns for that figure. The function still writes (and
-            // returns) a key when SvgChart yields nothing, so the CONTENT is what
-            // decides: a tile is omitted rather than drawn from an empty figure.
-            if ($key === '') {
-                continue;
-            }
-            $path = $tmp . '/' . $key . '.svg';
-            if (!is_file($path)) {
-                continue;
-            }
-            $svg = (string) file_get_contents($path);
-            if (trim($svg) !== '') {
-                $out[$kind] = $svg;
+        foreach ($rowsByPage as $page => $rows) {
+            $keys = [
+                'render-time' => veRenderTimeChart($rows, $env, $tmp, $page),
+                'warm-cost'   => veWarmCostChart($rows, $env, $tmp, $page),
+                'memory'      => veMemoryChart($rows, $env, $tmp, $page),
+            ];
+            foreach ($keys as $kind => $key) {
+                // An empty key means the function declined to draw — a dataset
+                // that lacks the columns for that figure. The function still
+                // writes (and returns) a key when SvgChart yields nothing, so
+                // the CONTENT is what decides: a tile is omitted rather than
+                // drawn from an empty figure.
+                if ($key === '') {
+                    continue;
+                }
+                $path = $tmp . '/' . $key . '.svg';
+                if (!is_file($path)) {
+                    continue;
+                }
+                $svg = (string) file_get_contents($path);
+                if (trim($svg) !== '') {
+                    $out[$page][$kind] = $svg;
+                }
             }
         }
     } finally {
@@ -385,62 +449,123 @@ function chConditions(array $env): string
 /**
  * The whole section as a Clarity partial.
  *
- * The markup hides nothing and applies no switch: all three charts are rendered
- * visible, in order, and no `data-bench-panels` attribute is emitted, so
- * bench-switch.ts — which only drives strips that opt in — leaves the section
- * alone. Each tile is a full-width row rather than a half-width pair, because
- * the range charts reserve a fixed name/value gutter that would set the text
- * inside a half-width figure smaller than the text around it.
+ * A progressive switch, exactly like the Azera section's: every page's charts
+ * are rendered visible and in order, and bench-switch.ts is the only thing that
+ * hides any of them. A reader without JS sees the three shapes stacked — the
+ * layout this section had when it showed one page — rather than a dead strip.
  *
- * @param array<string,string> $charts chart kind => SVG (see chCharts())
+ * The strip is only emitted when there are at least two pages, because a
+ * one-tab strip is decoration; and the selected tab is the FIRST ACCEPTED
+ * panel, not the first page tried, since deciding it from the loop index marks
+ * a tab selected that may already have been dropped.
+ *
+ * Each tile is a full-width row rather than a half-width pair, because the
+ * range charts reserve a fixed name/value gutter that would set the text inside
+ * a half-width figure smaller than the text around it.
+ *
+ * @param array<string,list<array<string,mixed>>> $rowsByPage page => rows, in CH_PAGES order
+ * @param array<string,array<string,string>>      $charts     page => kind => SVG (see chCharts())
  */
-function chSection(array $env, array $rows, string $chartUrl, array $charts): string
+function chSection(array $env, array $rowsByPage, string $chartUrl, array $charts): string
 {
-    $intro = chEntrantPhrase($rows)
-        . ' the same page from the same template and the same data: a layout, an included partial, a block of'
-        . ' flat values each emitted twice — once as text, once in an attribute — and a table of rows with six'
-        . ' fields each, with every value HTML-special so the escaping path does real work in both contexts.'
-        . ' Each engine renders in-process, so a difference here is the engine rather than the server, and'
-        . ' inside every chart each row is relative to the fastest.';
+    $intro = chEntrantPhrase(reset($rowsByPage) ?: [])
+        . ' the same pages from the same template and the same data. Each tab is a different RENDERING SHAPE'
+        . ' — what a render actually costs depends on it, so the tabs answer "how does this engine behave on'
+        . ' the page I am writing" rather than "who wins one synthetic page". Each engine renders in-process,'
+        . ' so a difference here is the engine rather than the server, and inside every chart each row is'
+        . ' relative to the fastest.';
 
-    $tiles = [];
-    foreach (chChartOrder() as $kind) {
-        if (!isset($charts[$kind])) {
+    $meta = chPageMeta();
+    $tabs = [];
+    $panels = [];
+    $selected = true;
+
+    foreach ($charts as $page => $byKind) {
+        if (!isset($meta[$page])) {
             continue;
         }
-        $meta = chChartMeta()[$kind];
-        $alt  = chAltText($kind, $rows);
+        // A page the dataset lacks a figure for is dropped whole: a tab whose
+        // panel is one chart short still renders, but a tab whose panel is EMPTY
+        // is a dead end, and bench-switch.ts refuses a mismatched strip anyway.
+        $tiles = [];
+        foreach (chChartOrder() as $kind) {
+            if (!isset($byKind[$kind])) {
+                continue;
+            }
+            $chartMeta = chChartMeta()[$kind];
+            $alt = chAltText($kind, $rowsByPage[$page] ?? []);
 
-        $tiles[] = sprintf(
-            "        <div class=\"col-12 bench-tile\">\n"
-            . "          <p class=\"bench-tile-title\">%s <span class=\"bench-tile-mode\">%s</span></p>\n"
-            . "          <img src=\"%s/%s\"\n"
-            . "            class=\"img-fluid w-100\"\n"
-            . "            alt=\"%s\"/>\n"
-            . "          <p class=\"bench-tile-note\">%s</p>\n"
+            $tiles[] = sprintf(
+                "            <div class=\"col-12 bench-tile\">\n"
+                . "              <p class=\"bench-tile-title\">%s <span class=\"bench-tile-mode\">%s</span></p>\n"
+                . "              <img src=\"%s/%s\"\n"
+                . "                class=\"img-fluid w-100\"\n"
+                . "                alt=\"%s\"/>\n"
+                . "              <p class=\"bench-tile-note\">%s</p>\n"
+                . "            </div>",
+                chEscape($chartMeta['title']),
+                chEscape($chartMeta['mode']),
+                chEscape(rtrim($chartUrl, '/')),
+                chEscape(chChartFile($page, $kind)),
+                chEscape($alt),
+                chEscape($chartMeta['note'])
+            );
+        }
+        if ($tiles === []) {
+            continue;
+        }
+
+        $panelId = 'bench-clarity-' . str_replace('_', '-', $page);
+
+        $tabs[] = sprintf(
+            "          <button type=\"button\" class=\"bench-tab\" role=\"tab\"\n"
+            . "            id=\"%s-tab\" aria-controls=\"%s\"\n"
+            . "            aria-selected=\"%s\">\n"
+            . "            %s\n"
+            . "          </button>",
+            $panelId,
+            $panelId,
+            $selected ? 'true' : 'false',
+            chEscape($meta[$page]['label'])
+        );
+        $selected = false;
+
+        $panels[] = sprintf(
+            "        <div class=\"bench-panel\" id=\"%s\" role=\"tabpanel\"\n"
+            . "          aria-labelledby=\"%s-tab\">\n"
+            . "          <p class=\"text-center text-muted small mb-3\">%s</p>\n"
+            . "          <div class=\"row g-4 justify-content-center align-items-start\">\n"
+            . "%s\n"
+            . "          </div>\n"
             . "        </div>",
-            chEscape($meta['title']),
-            chEscape($meta['mode']),
-            chEscape(rtrim($chartUrl, '/')),
-            chEscape($meta['file']),
-            chEscape($alt),
-            chEscape($meta['note'])
+            $panelId,
+            $panelId,
+            chEscape($meta[$page]['about']),
+            implode("\n", $tiles)
         );
     }
 
-    if ($tiles === []) {
+    if ($panels === []) {
         throw new RuntimeException(
-            'the dataset produced no chart for the ' . CH_PAGE . ' page; nothing to write'
+            'the dataset produced no chart for any of ' . implode(', ', CH_PAGES)
+            . '; nothing to write'
         );
     }
+
+    $switcher = count($panels) > 1
+        ? "      <div class=\"bench-switch\" role=\"tablist\" aria-label=\"Benchmark page\">\n"
+            . implode("\n", $tabs) . "\n"
+            . "      </div>\n"
+        : '';
 
     return "{# Generated by azera-competition scripts/clarity-homepage-report.php. #}\n"
         . "{# Do not edit: the numbers and conditions come from the run. #}\n"
         . "      <p class=\"text-center text-muted mb-4 pb-2 mx-auto\" style=\"max-width: 760px;\">\n"
         . '        ' . chEscape($intro) . "\n"
         . "      </p>\n"
-        . "      <div class=\"row g-4 justify-content-center align-items-start\">\n"
-        . implode("\n", $tiles) . "\n"
+        . $switcher
+        . "      <div class=\"bench-panels\" data-bench-panels>\n"
+        . implode("\n", $panels) . "\n"
         . "      </div>\n"
         . "      <p class=\"text-center text-muted small mt-4 mb-0\">\n"
         . '        ' . chEscape(chConditions($env)) . "\n"
@@ -480,10 +605,11 @@ Options:
 
 Writes:
   <homepage>/views/partials/clarity/bench-section.clarity.html
-  <homepage>/public/assets/images/clarity/benchmarks/homepage-mixed-*.svg
+  <homepage>/public/assets/images/clarity/benchmarks/homepage-<page>-*.svg
 
-Renders the 'mixed' chart page only — the heavy page. The other rendering shapes
-stay on the published report (docs/benchmarks/view-engine.html).
+Renders every page in CH_PAGES (Mixed, Objects, Scalars) as a switchable strip —
+one rendering shape per tab. A page the dataset did not measure is dropped from
+the strip rather than rendered as an empty tab.
 
 TXT;
     exit(0);
@@ -504,27 +630,45 @@ if ($dataset === null || !is_file($dataset)) {
 
 [$env, $results] = veLoadDataset($dataset);
 
-// Fail loudly rather than render a subset: a section drawn from a dataset that
-// never measured this page would silently publish the wrong page's numbers.
-$rows = veRowsForPage($results, CH_PAGE);
-if ($rows === []) {
-    fwrite(STDERR, "Dataset {$dataset} has no '" . CH_PAGE . "' rows.\n");
-    fwrite(STDERR, "Pages present: " . implode(', ', vePages($results)) . "\n");
+// Which of the section's pages this dataset actually measured.
+//
+// Fail loudly rather than render a subset: a tab drawn from a dataset that never
+// measured its page would silently publish the wrong page's numbers. A page that
+// is missing is DROPPED from the strip, so a dataset that predates one of these
+// shapes still publishes the pages it does have (as its single-page self).
+$present = vePages($results);
+$rowsByPage = [];
+foreach (CH_PAGES as $page) {
+    if (!in_array($page, $present, true)) {
+        continue;
+    }
+    $rows = veRowsForPage($results, $page);
+    if (count($rows) >= 2) {
+        $rowsByPage[$page] = $rows;
+    }
+}
+if ($rowsByPage === []) {
+    fwrite(STDERR, "Dataset {$dataset} measured none of " . implode(', ', CH_PAGES)
+        . " with two or more engines.\n");
+    fwrite(STDERR, "Pages present: " . implode(', ', $present) . "\n");
     exit(1);
 }
-if (count($rows) < 2) {
-    fwrite(STDERR, "Dataset {$dataset} measured only one engine on '" . CH_PAGE
-        . "'; a comparison needs at least two.\n");
-    exit(1);
+if (count($rowsByPage) < count(CH_PAGES)) {
+    fwrite(STDERR, 'Note: this dataset lacks ' . implode(', ', array_diff(CH_PAGES, array_keys($rowsByPage)))
+        . "; the section will show " . implode(', ', array_keys($rowsByPage)) . ".\n");
 }
 
-$charts = chCharts($env, $rows);
-$partial = chSection($env, $rows, $chartUrl, $charts);
+$charts = chCharts($env, $rowsByPage);
+$partial = chSection($env, $rowsByPage, $chartUrl, $charts);
 
+// page => kind => filename, so the stale sweep and the writer agree on exactly
+// the files this section owns.
 $chartFiles = [];
-foreach (chChartOrder() as $kind) {
-    if (isset($charts[$kind])) {
-        $chartFiles[$kind] = chChartMeta()[$kind]['file'];
+foreach (array_keys($charts) as $page) {
+    foreach (chChartOrder() as $kind) {
+        if (isset($charts[$page][$kind])) {
+            $chartFiles[$page][$kind] = chChartFile($page, $kind);
+        }
     }
 }
 
@@ -532,11 +676,18 @@ if ($dryRun) {
     echo "Dry run — nothing written.\n";
     echo "  dataset:  {$dataset}\n";
     echo "  homepage: {$home}\n";
-    echo "  page:     " . CH_PAGE . ' (' . count($rows) . " engines)\n";
-    echo "  partial:  " . CH_PARTIAL_FILE . " (" . strlen($partial) . " bytes)\n";
-    foreach ($chartFiles as $kind => $file) {
-        echo "  chart:    {$file} (" . strlen($charts[$kind]) . " bytes)\n";
+    foreach ($rowsByPage as $page => $rows) {
+        echo "  page:     {$page} (" . count($rows) . " engines)\n";
     }
+    echo "  partial:  " . CH_PARTIAL_FILE . " (" . strlen($partial) . " bytes)\n";
+    $total = 0;
+    foreach ($chartFiles as $page => $byKind) {
+        foreach ($byKind as $kind => $file) {
+            echo "  chart:    {$file} (" . strlen($charts[$page][$kind]) . " bytes)\n";
+            $total++;
+        }
+    }
+    echo "  charts:   {$total} files\n";
     exit(0);
 }
 
@@ -553,19 +704,26 @@ foreach ([dirname($partialPath), $chartsDir] as $dir) {
 // The chart directory persists between renders, so a chart this script has
 // STOPPED drawing would keep sitting in the homepage's asset tree and keep being
 // served — a figure no page embeds any more, still reachable by URL. The glob is
-// narrow on purpose: it covers only this page's charts, so a hand-drawn
-// illustration dropped in beside them (or another page's section) is not deleted
-// by a re-render.
-foreach (glob($chartsDir . '/homepage-' . CH_PAGE . '-*.svg') ?: [] as $stale) {
-    @unlink($stale);
+// narrow on purpose: it covers only this section's charts (`homepage-<page>-*`),
+// so a hand-drawn illustration dropped in beside them (or another section's
+// charts) is not deleted by a re-render.
+foreach (CH_PAGES as $page) {
+    foreach (glob($chartsDir . '/homepage-' . $page . '-*.svg') ?: [] as $stale) {
+        @unlink($stale);
+    }
 }
 
-foreach ($chartFiles as $kind => $file) {
-    file_put_contents($chartsDir . '/' . $file, $charts[$kind]);
+$written = 0;
+foreach ($chartFiles as $page => $byKind) {
+    foreach ($byKind as $kind => $file) {
+        file_put_contents($chartsDir . '/' . $file, $charts[$page][$kind]);
+        $written++;
+    }
 }
 file_put_contents($partialPath, $partial);
 
 echo "Clarity homepage section\n";
 echo "  dataset: {$dataset}\n";
+echo "  pages:   " . implode(', ', array_keys($rowsByPage)) . "\n";
 echo "  partial: {$partialPath}\n";
-echo "  charts:  {$chartsDir} (" . count($chartFiles) . " files)\n";
+echo "  charts:  {$chartsDir} ({$written} files)\n";

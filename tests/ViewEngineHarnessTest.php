@@ -388,6 +388,45 @@ final class ViewEngineHarnessTest extends TestCase
      * perfectly stable — the degraded-range trap the framework charts already
      * paid for once.
      */
+    /**
+     * Extra `-d` flags reach EVERY child, not just the process that parses them.
+     *
+     * This is the trap that made a real JIT A/B impossible: the harness spawns a
+     * fresh child per (engine, page) cell with an explicit `-d
+     * opcache.enable_cli=1`, so `php -d opcache.jit=disable run.php` never
+     * reached the measured code. Without a passthrough a "JIT off" run times
+     * JIT-enabled children and then records `jit=disable` from the PARENT — a
+     * dataset that lies about its own conditions. Every shell_exec call site must
+     * carry the flag, so the assertion is on the count, not on one site.
+     */
+    public function testTheChildIniOverridesReachEverySpawnedProcess(): void
+    {
+        $source = self::source();
+
+        self::assertStringContainsString("'php-ini::'", $source, 'the harness must accept --php-ini');
+        self::assertStringContainsString(
+            'define(\'VE_CHILD_INI_ARGS\'',
+            $source,
+            'the parsed flags must be resolved once into a constant the call sites share'
+        );
+
+        // Five probes spawn children today: peak (memory), prime, first render,
+        // steady state, and the JIT reading itself.
+        $spawns = preg_match_all("/'%s -d opcache\.enable_cli=1 /", $source);
+        $wired  = substr_count($source, 'VE_CHILD_INI_ARGS,');
+        self::assertSame(
+            $spawns,
+            $wired,
+            "{$spawns} child processes are spawned but only {$wired} carry VE_CHILD_INI_ARGS: "
+                . 'a child without it measures the parent ini, not the one the run claims'
+        );
+
+        // The value is interpolated into a shell command, so the guard must
+        // refuse anything that is not a plain `key=value`.
+        self::assertStringContainsString('[A-Za-z0-9_.]+=[A-Za-z0-9_.-]*', $source, 'no shape guard on --php-ini');
+        self::assertStringContainsString('exit(2)', $source, 'an invalid --php-ini entry must stop the run');
+    }
+
     public function testTheHarnessReportsMinAlongsideMeanMedianAndP95(): void
     {
         $src = self::source();

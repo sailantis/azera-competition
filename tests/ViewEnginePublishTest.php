@@ -1093,7 +1093,9 @@ final class ViewEnginePublishTest extends TestCase
      *  - the page is created rather than spliced (it is wholly generated, so
      *    there is no hand-written prose of the target's to preserve);
      *  - it carries every shape INCLUDING the headline, since it is the one place
-     *    a reader sees them all, in canonical order;
+     *    a reader sees them all, in the order the page's intro states — Scalars as
+     *    the baseline, then the two heavier shapes, with Objects-as-arrays linked
+     *    from Objects rather than duplicated;
      *  - its charts go to `docs/images/benchmarks/`, a directory this generator
      *    created and therefore may sweep — while clarity's SHARED
      *    `docs/images/` is never written to at all (pinned separately by
@@ -1134,33 +1136,35 @@ final class ViewEnginePublishTest extends TestCase
         self::assertStringContainsString('<!-- view-engine:begin -->', $md);
         self::assertStringContainsString('<!-- view-engine:end -->', $md);
 
-        // The shapes the page covers, and the ones it deliberately does NOT:
-        // the headline scalars page (already on the README's own diagrams and the
-        // published site) is absent, so this page stays about the shapes that ask
-        // a different question.
-        foreach (['Mixed', 'Objects'] as $label) {
+        // The shapes the page covers: three of the four its opening line names,
+        // with the fourth (Objects as arrays) linked one page away.
+        foreach (['Scalars', 'Mixed', 'Objects'] as $label) {
             self::assertStringContainsString("## {$label}", $md, "the page must carry the {$label} shape");
         }
         self::assertStringNotContainsString(
-            '## Scalars',
+            '## Objects as arrays',
             $md,
-            'the trivial shape belongs to the published site, not this page'
+            'Objects as arrays isolates property access and is linked from Objects, not duplicated here'
         );
 
         // Each shape's own table, so a shape's chart and its numbers agree.
         self::assertSame(
-            2,
+            3,
             substr_count($md, '| Engine | First render (ms) |'),
             'every published shape needs its own table, or a chart has no numbers beside it'
         );
 
         // The charts landed in the directory this generator owns, under
-        // page-prefixed names.
-        foreach (['mixed-render-time.svg', 'entities-render-time.svg'] as $svg) {
+        // page-prefixed names — clarity-engine's README embeds
+        // `mixed-render-time.svg`, so that target never uses a bare chart name.
+        foreach (['sample-render-time.svg', 'mixed-render-time.svg', 'entities-render-time.svg'] as $svg) {
             self::assertFileExists($sib . '/clarity-engine/docs/images/benchmarks/' . $svg);
         }
+        // A shape the page does NOT publish must leave no chart behind: the
+        // swept directory belongs to this generator, so a stale figure would
+        // keep being served with nothing on the page referring to it.
         self::assertFileDoesNotExist(
-            $sib . '/clarity-engine/docs/images/benchmarks/sample-render-time.svg',
+            $sib . '/clarity-engine/docs/images/benchmarks/entities-array-render-time.svg',
             'an unpublished shape must not leave a chart behind in the swept directory'
         );
 

@@ -313,8 +313,9 @@ final class ViewEngineProseTest extends TestCase
      * name none in prose — and it must actually be the shape it claims.
      *
      * Its page list is stated here rather than inferred, because the shapes it
-     * publishes are a decision (the interesting rendering shapes, not the trivial
-     * one, which the README's diagrams and the published site already cover).
+     * publishes are a decision: the page's own opening line promises "four
+     * rendering shapes", so it carries three of them (Scalars, Mixed, Objects)
+     * and links the fourth (Objects as arrays) one page away.
      */
     public function testTheDedicatedBenchmarkPageIsGeneratedAndScoped(): void
     {
@@ -329,8 +330,11 @@ final class ViewEngineProseTest extends TestCase
             foreach ($expectedSections as $heading) {
                 self::assertStringContainsString($heading, $body, "{$rel} must carry {$heading}");
             }
-            // The headline shape belongs to the published site, not this page.
-            self::assertStringNotContainsString('## Scalars', $body);
+
+            // The opening line promises four shapes; three are rendered here and
+            // the fourth is linked. Scalars is the baseline those three are read
+            // against, so its absence would leave the page's own premise unmet.
+            self::assertStringContainsString('## Scalars', $body, "{$rel} must carry the Scalars shape");
 
             // Figures live in tables and charts, never in a sentence.
             $prose = (string) preg_replace('/^\|.*$/m', '', $body);

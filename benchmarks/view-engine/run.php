@@ -20,8 +20,56 @@ require_once __DIR__ . '/stats-lib.php';
 
 // CLI options: --engines=comma,separated --iterations-per-run=N --runs=N --out=prefix
 //              --items=N (items per render) --no-penalty --penalty-separate
+//              --php-ini=key=value[,key=value...]
+//
+// --php-ini exists for the JIT A/B. Every measured cell is a CHILD process
+// spawned with an explicit `-d opcache.enable_cli=1`, so `php -d opcache.jit=...`
+// on this script never reached the thing being measured — a "JIT off" run would
+// have timed JIT-enabled children and then recorded `jit=disable` from this
+// process. Passing the flag here propagates it to every child (see
+// viewEngineChildIni()), so the dataset's JIT clause describes the code that
+// actually ran. Example:
+//   php -d opcache.enable_cli=1 benchmarks/view-engine/run.php \
+//     --php-ini=opcache.jit=disable,opcache.jit_buffer_size=0 --out=results/ve-nojit
 // (No --quick: a smaller budget is stated with --iterations-per-run/--runs.)
-$opts = getopt('', ['engines::', 'iterations-per-run::', 'runs::', 'out::', 'no-penalty', 'penalty-separate', 'items::']);
+$opts = getopt('', ['engines::', 'iterations-per-run::', 'runs::', 'out::', 'no-penalty', 'penalty-separate', 'items::', 'php-ini::']);
+
+/**
+ * Extra `-d` flags for EVERY child process, from `--php-ini`.
+ *
+ * Necessary because each (engine, page) cell is measured in its own CHILD, and
+ * every child is spawned with an explicit `-d` list — so a parent's
+ * `php -d opcache.jit=disable run.php` does NOT reach the children. Without this,
+ * a JIT A/B would launch as `-d opcache.jit=disable`, time JIT-enabled children,
+ * and then have `jit-probe.php` report the disabling it never measured against.
+ *
+ * Only `key=value` with identifier-ish characters is accepted: the value is
+ * interpolated into a SHELL command, so anything else is refused here rather
+ * than escaped and hoped for.
+ */
+function viewEngineChildIni(?string $raw): string
+{
+    if ($raw === null || trim($raw) === '') {
+        return '';
+    }
+
+    $flags = [];
+    foreach (explode(',', $raw) as $pair) {
+        $pair = trim($pair);
+        if ($pair === '') {
+            continue;
+        }
+        if (preg_match('/^[A-Za-z0-9_.]+=[A-Za-z0-9_.-]*$/', $pair) !== 1) {
+            fwrite(STDERR, "refusing --php-ini entry '{$pair}': expected key=value with identifier characters only\n");
+            exit(2);
+        }
+        $flags[] = '-d ' . $pair;
+    }
+
+    return $flags === [] ? '' : implode(' ', $flags) . ' ';
+}
+
+define('VE_CHILD_INI_ARGS', viewEngineChildIni($opts['php-ini'] ?? null));
 // `clarity-open` (the same engine with the sandbox disabled) is a SUPPORTED key
 // but NOT in the default list. It was measured in a full run against every page
 // and came out within measurement noise of the sandboxed engine â€” between -2.6%
@@ -218,8 +266,9 @@ function measureIsolatedPeak(string $engineKey, int $itemsCount, int $renders = 
 
     try {
         $out = shell_exec(sprintf(
-            '%s -d opcache.enable_cli=1 %s %s %d %s %d %s %s',
+            '%s -d opcache.enable_cli=1 %s%s %s %d %s %d %s %s',
             escapeshellarg(PHP_BINARY),
+            VE_CHILD_INI_ARGS,
             escapeshellarg(__DIR__ . '/peak-probe.php'),
             escapeshellarg($engineKey),
             $itemsCount,
@@ -286,8 +335,9 @@ function primeOpcodeCache(string $engineKey, int $itemsCount, string $pageKey, i
     $null       = DIRECTORY_SEPARATOR === '\\' ? '2>NUL' : '2>/dev/null';
 
     shell_exec(sprintf(
-        '%s -d opcache.enable_cli=1 %s %s %d %s %d %s %s',
+        '%s -d opcache.enable_cli=1 %s%s %s %d %s %d %s %s',
         escapeshellarg(PHP_BINARY),
+        VE_CHILD_INI_ARGS,
         escapeshellarg(__DIR__ . '/peak-probe.php'),
         escapeshellarg($engineKey),
         $itemsCount,
@@ -385,8 +435,9 @@ function measureFirstRender(string $engineKey, string $pageKey, int $itemsCount)
 
     try {
         $out = shell_exec(sprintf(
-            '%s -d opcache.enable_cli=1 %s %s %s %d %s %s',
+            '%s -d opcache.enable_cli=1 %s%s %s %s %d %s %s',
             escapeshellarg(PHP_BINARY),
+            VE_CHILD_INI_ARGS,
             escapeshellarg(__DIR__ . '/first-render-probe.php'),
             escapeshellarg($engineKey),
             escapeshellarg($pageKey),
@@ -531,8 +582,9 @@ function measureSteadyState(
 
     try {
         $out = shell_exec(sprintf(
-            '%s -d opcache.enable_cli=1 %s %s %s %d %d %d %s %s %s',
+            '%s -d opcache.enable_cli=1 %s%s %s %s %d %d %d %s %s %s',
             escapeshellarg(PHP_BINARY),
+            VE_CHILD_INI_ARGS,
             escapeshellarg(__DIR__ . '/steady-probe.php'),
             escapeshellarg($engineKey),
             escapeshellarg($pageKey),
@@ -913,8 +965,9 @@ function viewEngineJit(): array
 {
     $null = DIRECTORY_SEPARATOR === '\\' ? '2>NUL' : '2>/dev/null';
     $out  = shell_exec(sprintf(
-        '%s -d opcache.enable_cli=1 %s %s',
+        '%s -d opcache.enable_cli=1 %s%s %s',
         escapeshellarg(PHP_BINARY),
+        VE_CHILD_INI_ARGS,
         escapeshellarg(__DIR__ . '/jit-probe.php'),
         $null
     ));

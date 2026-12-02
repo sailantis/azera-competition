@@ -1651,14 +1651,18 @@ function vePublish(string $target, array $rows, array $env, array $charts, strin
             'file'   => [], // default: <page>-<kind>.svg
             // The shapes THIS page covers, stated by name rather than "all".
             //
-            // The headline scalars page is deliberately NOT here: the README's
-            // own diagrams show the heavy page and the published site shows every
-            // shape, so a second copy of the trivial page on a page about the
-            // interesting ones earns nothing. Objects-as-arrays is excluded for a
-            // different reason — it isolates property-access cost rather than
-            // showing a page a reader would write, so its figures belong beside
-            // Objects where a reader can compare them, one link away.
-            'shapes' => ['mixed', 'entities'],
+            // The page's own opening line promises "four rendering shapes", so
+            // three of them are rendered here and the fourth (Objects as arrays)
+            // is linked one page away: it isolates property-access cost rather
+            // than showing a page a reader would write, so its figures belong
+            // beside Objects where a reader can compare them.
+            //
+            // Scalars IS here even though it is the headline: it is the one shape
+            // a reader can hold entirely in their head (a loop over integers and
+            // a nested loop), which makes it the baseline that gives the other
+            // three their meaning — and it was the only shape this page named in
+            // its intro without ever showing.
+            'shapes' => ['sample', 'mixed', 'entities'],
             'kinds'  => 'all',
             // This target OWNS its Markdown file and writes it whole on first
             // publish. `framework` splices a region into a document it does not
