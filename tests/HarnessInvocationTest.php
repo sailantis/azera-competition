@@ -152,4 +152,120 @@ final class HarnessInvocationTest extends TestCase
             'tar must be written to a file, not to stdout'
         );
     }
+
+    /**
+     * The launcher must REJECT `-Name=value`, which PowerShell silently ignores.
+     *
+     * `powershell -File run-remote.ps1 -Apps=laravel` does not bind `-Apps`: the
+     * token becomes a positional argument and every parameter keeps its DEFAULT.
+     * On 2026-12-02 that turned an intended one-app scratch validation into a full
+     * seven-app run writing results/real-deployments.json — silently, and toward
+     * the most destructive possible outcome (widest run, canonical output).
+     *
+     * `PositionalBinding = $false` converts it into a "no such parameter" error.
+     * Without CmdletBinding the stray token binds positionally and is discarded.
+     */
+    public function testTheLauncherRejectsEqualsFormArguments(): void
+    {
+        $ps1 = self::read('scripts/run-remote.ps1');
+
+        self::assertMatchesRegularExpression(
+            '/\[CmdletBinding\(PositionalBinding\s*=\s*\$false\)\]/',
+            $ps1,
+            'the launcher must disable positional binding so `-Apps=x` cannot be '
+                . 'silently discarded and the defaults (all apps, canonical output) used instead'
+        );
+
+        // The attribute has to precede param() or it has no effect at all.
+        self::assertLessThan(
+            (int) strpos($ps1, 'param('),
+            (int) strpos($ps1, '[CmdletBinding('),
+            'CmdletBinding must be declared before param() to apply'
+        );
+    }
+
+    /**
+     * The http-bench deadline must be sized in REQUESTs, not in runs.
+     *
+     * `runHttpBench()` re-runs the whole probe list `$runs` times, and each probe
+     * iteration issues `$itersPerRun` requests. The work is therefore
+     * `$endpoints * $runs * $itersPerRun` requests, and a deadline that omits ANY
+     * of the three factors is wrong by that factor.
+     *
+     * It was got wrong twice on 2026-12-02, each time by killing a healthy Laravel
+     * block (~22 min of real work):
+     *
+     *   v1  max(120, $itersPerRun * $runs * 0.05)   -> 500 s   (blind to $endpoints)
+     *   v2  max(300, $endpoints * $runs * 0.25)     -> 300 s   (blind to $itersPerRun)
+     *
+     * Asserting the factors individually is what makes the unit unambiguous: a test
+     * that only checked "the deadline mentions $endpoints" passed on v2, which was
+     * still 4x too small.
+     */
+    public function testTheHttpBenchDeadlineScalesWithEveryFactorOfTheWork(): void
+    {
+        $body = self::read('scripts/deploy-lib.php');
+        $fn   = self::block($body, 'function runHttpBench(');
+
+        // The parameter exists and defaults to 1, so a caller that forgets it
+        // degrades to a conservative bound rather than failing to parse.
+        self::assertMatchesRegularExpression(
+            '/int \$endpoints = 1/',
+            $fn,
+            'runHttpBench() must take the block\'s endpoint count'
+        );
+
+        // The product must be computed and then used. Checking the three factors
+        // together is the point: any subset reproduces one of the two failures.
+        self::assertMatchesRegularExpression(
+            '/\$requests\s*=\s*\$endpoints\s*\*\s*\$runs\s*\*\s*\$itersPerRun/',
+            $fn,
+            'the request count must multiply $endpoints, $runs AND $itersPerRun — '
+                . 'omitting $itersPerRun undercounts by 1000x, omitting $endpoints by 23x'
+        );
+
+        self::assertMatchesRegularExpression(
+            '/\$deadline\s*=\s*microtime\(true\)\s*\+\s*max\([^)]*\$requests[^)]*\)/s',
+            $fn,
+            'the deadline must be derived from the request count, not from runs alone'
+        );
+    }
+
+    /**
+     * The per-request budget must exceed the slowest entrant's real cost with margin.
+     *
+     * A guard that fires on a healthy block is worse than no guard: it aborted a
+     * four-hour suite twice. Laravel's slowest measured endpoint sits near 5.9 ms,
+     * so 0.05 s per request is ~9x headroom. Pinned so a "tighten it up" change has
+     * to confront the number it is tightening below.
+     */
+    public function testThePerRequestDeadlineBudgetKeepsHeadroomOverTheSlowestEntrant(): void
+    {
+        $body = self::read('scripts/deploy-lib.php');
+        $fn   = self::block($body, 'function runHttpBench(');
+
+        self::assertMatchesRegularExpression(
+            '/\$requests\s*\*\s*0\.05/',
+            $fn,
+            'the budget must stay 0.05 s/request: Laravel\'s slowest row is ~5.9 ms, '
+                . 'so this is the margin that keeps the guard off healthy blocks'
+        );
+    }
+
+    /**
+     * Every caller must pass the endpoint count, or the scaling above is moot.
+     *
+     * Both app-path call sites forward their probe list size; the floor probe is
+     * genuinely a single endpoint (`GET /` only) and passes nothing.
+     */
+    public function testTheAppPathPassesTheEndpointCountToTheBenchChild(): void
+    {
+        $src = self::read('scripts/run-http.php');
+
+        self::assertMatchesRegularExpression(
+            '/runHttpBench\([^;]*count\(\$appRequests\)\)/s',
+            $src,
+            'the full app block must forward how many endpoints it will probe'
+        );
+    }
 }

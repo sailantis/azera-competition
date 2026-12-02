@@ -573,7 +573,7 @@ foreach ($apps as $appKey) {
                         $appRequests
                     )), ")\n";
             }
-            runHttpBench($root, $server, $appKey, $baseUrl, $itersPerRun, $runs, $tmpJson, $reqFlag, $phpCli);
+            runHttpBench($root, $server, $appKey, $baseUrl, $itersPerRun, $runs, $tmpJson, $reqFlag, $phpCli, count($appRequests));
 
             $modeData = json_decode((string) file_get_contents($tmpJson), true);
             if (!is_array($modeData) || !isset($modeData['modes'][$modeOf($server)])) {

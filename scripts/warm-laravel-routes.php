@@ -41,6 +41,18 @@ require_once $root . '/adapters/BenchmarkAutoloader.php';
 // `require vendor/autoload.php` cannot resolve App\Laravel\Providers\AppServiceProvider.
 BenchmarkAutoloader::map('App\\Laravel\\', $root . '/apps/laravel/app');
 
+// The shared locale/platform parser, for the same reason every web entry script
+// requires it: `AppServiceProvider::boot()` calls `benchViewGlobalsFromGlobals()`,
+// and a plain function living outside any autoloadable namespace does not resolve
+// through composer. `public/index-laravel.php` requires this file; a warmer that
+// boots the same `bootstrap/app.php` must too, or the boot dies at boot().
+//
+// It did exactly that from 2026-11-24 (when the shared parser replaced the two
+// shared view constants) until 2026-12-02: the warmer predated the parser and was
+// never updated, so every FPM Laravel block since measured a COLD route table while
+// the dataset presented it as warm. See the try/catch below for why that was silent.
+require_once $root . '/bench-view-globals.php';
+
 // --- Clear the cache BEFORE booting --------------------------------------------
 //
 // `bootstrap/app.php` registers its routes through `withRouting(using: ...)`, and
@@ -66,10 +78,29 @@ foreach (glob($cacheDir . '/routes-*.php') ?: [] as $stale) {
     }
 }
 
-$app = require $root . '/apps/laravel/bootstrap/app.php';
+// A BOOT FAILURE MUST BE NON-ZERO, and left to itself it is NOT.
+//
+// Laravel installs its own exception handler during bootstrap
+// (HandleExceptions::bootstrap). An exception thrown out of boot() therefore never
+// escapes to PHP: the handler renders it for the console and returns, and
+// handleException() only calls exit(1) when the *exception handler itself* failed.
+// So a warmer that cannot boot prints a red block and exits 0 — and the caller
+// (deploy-lib.php::warmRouteCaches) sees success and moves on.
+//
+// That is how the missing `bench-view-globals.php` require above stayed invisible:
+// the output read like an error, the exit code said "fine", no table was written,
+// and the FPM block was then benchmarked cold. Catching here restores the contract
+// the caller checks — 0 means a table was written.
+try {
+    $app = require $root . '/apps/laravel/bootstrap/app.php';
 
-$kernel = $app->make(\Illuminate\Contracts\Console\Kernel::class);
-$kernel->bootstrap();
+    $kernel = $app->make(\Illuminate\Contracts\Console\Kernel::class);
+    $kernel->bootstrap();
+} catch (Throwable $e) {
+    fwrite(STDERR, "  laravel: could not boot the application — no route cache written: "
+        . get_class($e) . ': ' . $e->getMessage() . "\n");
+    exit(1);
+}
 
 $routes = $app['router']->getRoutes();
 $routes->refreshNameLookups();

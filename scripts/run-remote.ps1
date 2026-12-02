@@ -33,7 +33,18 @@
 # Config via env vars or -SshTarget/-RemoteDir overrides:
 #   BENCH_SSH       (default: competition@192.168.9.138 - LAN/VPN address of the VM)
 #   BENCH_REMOTE_DIR (default: ~/workspace/azera-competition)
+#
+# ALWAYS PASS PARAMETERS AS `-Name value`, NEVER `-Name=value`.
+#
+# `powershell -File script.ps1 -Apps=laravel` does NOT bind `-Apps`; the whole
+# token becomes a positional argument and every parameter silently keeps its
+# DEFAULT. On 2026-12-02 that turned an intended one-app scratch validation into a
+# full seven-app canonical run that began overwriting results/real-deployments.json
+# - the failure mode is silent and points the unsafe way (the widest run, the
+# canonical output). `[CmdletBinding(PositionalBinding = $false)]` below is the
+# guard: it makes an unbound/unknown parameter a hard error instead.
 
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [switch]$Run,
     [switch]$Status,
@@ -433,8 +444,24 @@ function Assert-NoHostPathsLeaked {
 # states the ref here and the harness picks it up from the environment; a
 # stale checkout on the VM is removed as well, so there is nothing to misread.
 $FrameworkRef = ''
-$fwRepo = Join-Path $Sailantis 'azera-framework'
-if (Test-Path $fwRepo) {
+function Get-AzeraFrameworkRef {
+    <#
+    .SYNOPSIS
+    The azera-framework ref to stamp, read from the HOST checkout.
+
+    A function rather than a script-level block because two commands need it and
+    they must not be able to disagree: `-Run` states this ref to the harness, and
+    `-Fetch` warns about it when rendering. Evaluated inline, `-Fetch` re-read the
+    tree hours after the run and warned about a dirty state that had nothing to do
+    with the measurement (2026-12-02: the tree was clean at launch, edited
+    afterwards, and the fetch printed "+dirty" about a clean run).
+
+    Callers that have a dataset should prefer the ref INSIDE it -- see
+    Resolve-FetchedStamp -- and use this only as the fallback.
+    #>
+    $ref = ''
+    $fwRepo = Join-Path $Sailantis 'azera-framework'
+    if (Test-Path $fwRepo) {
     # `git describe --tags --exact-match` EXITS NON-ZERO when HEAD is not
     # exactly on a tag, which is the normal case while the framework is being
     # worked on. With $ErrorActionPreference = 'Stop' that non-zero exit was
@@ -463,7 +490,7 @@ if (Test-Path $fwRepo) {
     finally {
         $ErrorActionPreference = $previousEap
     }
-    if ($described) { $FrameworkRef = $described.Trim() }
+    if ($described) { $ref = $described.Trim() }
 
     # A DIRTY TREE MEANS THE REF IS A LIE, and the harness has no way to see it:
     # the sync ships the working tree, so a run launched with uncommitted work
@@ -484,11 +511,11 @@ if (Test-Path $fwRepo) {
     # clean ref it never had.
     $dirty = Get-SyncedDirtyEntry $fwRepo
     if ($dirty) {
-        $FrameworkRef = $FrameworkRef + '+dirty'
-        Write-Warning ("azera-framework has uncommitted changes in a shipped path; stamping " +
-            "'{$FrameworkRef}' so the published figures do not claim a commit that does not " +
-            "contain them (first: {$dirty})")
+        $ref = $ref + '+dirty'
     }
+    }
+
+    return $ref
 }
 
 # The same question for clarity-engine, which the view-engine harness stamps as
@@ -511,8 +538,17 @@ if (Test-Path $fwRepo) {
 # `v0.4.2` build to a bare sha. `v0.4.2-2-g83b11ef` states the release and the
 # distance; `v0.4.2` alone would claim a tag the code is not at.
 $ClarityRef = ''
-$clRepo = Join-Path $Sailantis 'clarity-engine'
-if (Test-Path $clRepo) {
+function Get-ClarityRef {
+    <#
+    .SYNOPSIS
+    The clarity-engine ref to stamp, read from the HOST checkout.
+
+    Same shape and same reasoning as Get-AzeraFrameworkRef; split for the same
+    reason (one resolver, so -Run and -Fetch cannot disagree).
+    #>
+    $ref = ''
+    $clRepo = Join-Path $Sailantis 'clarity-engine'
+    if (Test-Path $clRepo) {
     $previousEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
@@ -521,7 +557,7 @@ if (Test-Path $clRepo) {
     finally {
         $ErrorActionPreference = $previousEap
     }
-    if ($described) { $ClarityRef = $described.Trim() }
+    if ($described) { $ref = $described.Trim() }
 
     # The same dirty-tree mark as the framework above, and for the same reason:
     # clarity's Compiler.php is the file the harness puts under the clock, so an
@@ -529,10 +565,62 @@ if (Test-Path $clRepo) {
     # shipped-path test too, so a docs-only edit cannot mark a clean build.
     $dirty = Get-SyncedDirtyEntry $clRepo
     if ($dirty) {
-        $ClarityRef = $ClarityRef + '+dirty'
-        Write-Warning ("clarity-engine has uncommitted changes; stamping '{$ClarityRef}' so " +
-            'the published figures do not claim a commit that does not contain them')
+        $ref = $ref + '+dirty'
     }
+    }
+
+    return $ref
+}
+
+function Resolve-FetchedStamp([string]$DatasetPath, [string]$Field, [scriptblock]$Fallback) {
+    <#
+    .SYNOPSIS
+    The ref a fetched dataset was actually measured with.
+
+    A run stamps its ref ONCE, at launch, into the dataset's `env` block. That is
+    the only value tied to the code that was measured. Re-deriving it at fetch
+    time reads whatever the worktree happens to be hours later, which is a
+    different tree and a different answer.
+
+    That is not hypothetical: on 2026-12-02 the clarity run launched on a clean
+    worktree, the host was edited afterwards, and `-Fetch` warned "+dirty" about a
+    run whose own log said `v0.7.0-3-gcd7a45d` with no mark. The warning was
+    about the FETCH, not the run, but nothing in the output said so -- and a
+    reader (or an operator deciding whether to publish) has no way to tell the
+    two apart.
+
+    So prefer the dataset. Read `$Field` from its `env` block via PHP, which is
+    already a hard dependency of every script here and parses JSON without the
+    PowerShell-version differences that make ConvertFrom-Json awkward to rely on
+    for a nested key. Only when the dataset is missing or unreadable does the
+    caller's fallback run, and then the warning is genuine.
+    #>
+    if ($DatasetPath -and (Test-Path $DatasetPath)) {
+        $reader = @'
+<?php
+$d = json_decode((string) file_get_contents($argv[1]), true);
+// Dotted path: `azera_framework_ref` is a top-level env key, while the clarity
+// ref lives at `engine_versions.clarity.ref`. One reader for both, because a
+// second copy of this logic is a second place to get the nesting wrong.
+$node = $d['env'] ?? [];
+foreach (explode('.', $argv[2]) as $seg) {
+    if (!is_array($node) || !array_key_exists($seg, $node)) { echo ''; exit(0); }
+    $node = $node[$seg];
+}
+echo is_string($node) ? $node : '';
+'@
+        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "stampread-$PID.php"
+        [System.IO.File]::WriteAllText($tmp, $reader, (New-Object System.Text.UTF8Encoding $false))
+        try {
+            $out = & php $tmp $DatasetPath $Field 2>$null
+            if ($LASTEXITCODE -eq 0 -and $out) { return ([string]$out).Trim() }
+        }
+        finally {
+            Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    return (& $Fallback)
 }
 
 function Install-Prereqs {
@@ -586,6 +674,87 @@ function Invoke-RemoteRun {
     Write-Host "==> composer install on remote..." -ForegroundColor Cyan
     ssh $SshTarget "export PATH=`"$homeBin`$PATH`"; cd $RemoteDir && composer install --no-interaction 2>&1 | tail -5"
     if ($LASTEXITCODE -ne 0) { throw 'composer install failed' }
+
+    # Verify the INSTALLED code matches the ref we are about to stamp.
+    #
+    # This is the guard for a real, shipped defect. Both libraries are composer
+    # PATH repositories, so what runs is whatever composer.lock pinned at the last
+    # `composer update` -- NOT whatever the host checkout is at. On 2026-12-02 the
+    # lock still pinned `fa07191` (v0.6.0-4) and `6dbb1df` (v0.6.0-17) while the
+    # host checkouts -- and therefore every stamp this launcher wrote -- said
+    # v0.7.0. The suite and the view-engine run both measured the older code and
+    # published it under the newer release's name.
+    #
+    # Nothing could catch it. The stamp is `git describe` on the HOST, and the
+    # sync excludes `.git`, so the VM has no tags to compare against. The dataset
+    # was internally consistent, the parity gate agreed with itself, and every
+    # test passed -- the one fact that was wrong was the version string.
+    #
+    # So compare the lock's recorded ref against installed.json's, and refuse when
+    # they differ. `composer install` is supposed to make them equal; if it did
+    # not, the install did not do what this run assumes it did.
+    #
+    # The check is a FILE on the VM rather than an inline `php -r` string. Inline
+    # is what broke the first attempt at this guard: the script is wrapped in a
+    # double-quoted PowerShell string destined for a double-quoted ssh argument,
+    # and `$p`, `$n`, `$have` and every `"` inside the PHP get expanded or eaten
+    # by PowerShell before bash ever sees them. A file has no quoting layer.
+    $localCheck = Join-Path ([System.IO.Path]::GetTempPath()) "refcheck-$PID.php"
+    $remoteCheck = '/tmp/refcheck-' + $PID + '.php'
+    [System.IO.File]::WriteAllText($localCheck, @'
+<?php
+declare(strict_types=1);
+
+/**
+ * Refuse to run when the INSTALLED code is not the code composer.lock pins.
+ *
+ * Both sailantis packages are composer PATH repositories, so what executes is
+ * whatever the lock recorded at the last `composer update` -- not the host
+ * checkout the launcher reads its version stamp from. Printed as
+ * `<VERDICT> <package> lock=<sha> installed=<sha>` and consumed by run-remote.ps1.
+ */
+$root = $argv[1] ?? '.';
+$lock = json_decode((string) file_get_contents($root . '/composer.lock'), true);
+$inst = json_decode((string) file_get_contents($root . '/vendor/composer/installed.json'), true);
+if (!is_array($lock) || !is_array($inst)) {
+    fwrite(STDERR, "refcheck: cannot read composer.lock or installed.json\n");
+    exit(1);
+}
+$installed = $inst['packages'] ?? $inst;
+$have = [];
+foreach ($installed as $p) {
+    $have[$p['name']] = $p['dist']['reference'] ?? $p['source']['reference'] ?? '';
+}
+
+foreach (['sailantis/azera-framework', 'sailantis/clarity-engine'] as $name) {
+    $want = '';
+    foreach ($lock['packages'] as $p) {
+        if ($p['name'] === $name) {
+            $want = $p['dist']['reference'] ?? $p['source']['reference'] ?? '';
+        }
+    }
+    $got = (string) ($have[$name] ?? '');
+    if ($want === '' || $got === '') {
+        echo "MISSING {$name} lock={$want} installed={$got}\n";
+        continue;
+    }
+    $verdict = substr($want, 0, 12) === substr($got, 0, 12) ? 'OK' : 'DRIFT';
+    echo $verdict . ' ' . $name . ' lock=' . substr($want, 0, 12) . ' installed=' . substr($got, 0, 12) . "\n";
+}
+'@, (New-Object System.Text.UTF8Encoding $false))
+    scp -q $localCheck "${SshTarget}:$remoteCheck"
+    if ($LASTEXITCODE -ne 0) { Remove-Item $localCheck -Force -EA SilentlyContinue; throw 'could not upload the ref check' }
+    $refCheck = ssh $SshTarget "php $remoteCheck $RemoteDir; rm -f $remoteCheck"
+    Remove-Item $localCheck -Force -ErrorAction SilentlyContinue
+    if ($LASTEXITCODE -ne 0) { throw 'could not verify installed refs against composer.lock' }
+    $refCheck | ForEach-Object { Write-Host "    $_" }
+    foreach ($line in @($refCheck)) {
+        if ($line -match '^(DRIFT|MISSING)') {
+            throw ("the installed {$($line.Substring(0, $line.IndexOf(' ')))} does not match composer.lock: {$line}`n" +
+                "What composer installed is what the benchmark will measure, so the version stamp would be a claim the code cannot back.`n" +
+                "Refresh the lock (composer update sailantis/azera-framework sailantis/clarity-engine) and re-run.")
+        }
+    }
 
     # The volucer binary lives outside vendor/ on the VM; a run never downloads it.
     # Its absence is reported by the run itself, not guessed at here.
@@ -694,6 +863,20 @@ function Get-Results {
     Write-Host "==> fetching $OutPrefix.json ..." -ForegroundColor Cyan
     scp "${SshTarget}:$RemoteDir/$OutPrefix.json" (Join-Path $local "$OutName.json")
     if ($LASTEXITCODE -ne 0) { throw 'scp failed' }
+
+    # The dataset carries the ref the run was LAUNCHED with; say it out loud so
+    # the operator is not left weighing a later dirty-tree warning against a stamp
+    # they have to go digging for. See Resolve-FetchedStamp for why this is read
+    # from the dataset rather than re-derived from the worktree.
+    #
+    # `frameworks.azera.ref`, not `azera_framework_ref`: the suite dataset nests
+    # the version under the app it belongs to, and a wrong field name here fails
+    # SILENTLY into the fallback -- which is the same "looks fine, says nothing"
+    # shape this whole helper exists to remove. Hence the explicit test below.
+    $stamp = Resolve-FetchedStamp (Join-Path $local "$OutName.json") 'frameworks.azera.ref' { $null }
+    if ($stamp) { Write-Host "    measured azera-framework: $stamp" -ForegroundColor DarkGray }
+    else { Write-Warning "the fetched dataset declares no azera version; it will publish without one" }
+
     Write-Host '==> regenerating report locally...' -ForegroundColor Cyan
     Push-Location $Root
     if ($Quick) {
@@ -939,6 +1122,17 @@ function Get-ViewEngineResults {
     scp "${SshTarget}:$csv" (Join-Path $local (Split-Path -Leaf $csv))
     if ($LASTEXITCODE -ne 0) { Write-Warning 'csv not fetched (the JSON is the artifact that matters)' }
 
+    # State the refs the run was LAUNCHED with, read back from the dataset rather
+    # than re-derived from the worktree -- see Resolve-FetchedStamp. The two are
+    # the same tree only if nobody touched it between launch and fetch, and this
+    # is exactly the check that made 2026-12-02 confusing: the run launched clean,
+    # the host was edited hours later, and the fetch warned about the edit.
+    $dsPath = Join-Path $local $name
+    $fwStamp = Resolve-FetchedStamp $dsPath 'azera_framework_ref' { $null }
+    $clStamp = Resolve-FetchedStamp $dsPath 'engine_versions.clarity.ref' { $null }
+    if ($fwStamp) { Write-Host "    measured azera-framework: $fwStamp" -ForegroundColor DarkGray }
+    if ($clStamp) { Write-Host "    measured clarity-engine:  $clStamp" -ForegroundColor DarkGray }
+
     Write-Host '==> rendering the report locally...' -ForegroundColor Cyan
     Push-Location $Root
     # NOT published from here. Publishing is a deliberate second step: the
@@ -960,10 +1154,10 @@ function Get-ViewEngineResults {
     }
 }
 
-if ($Run -and $ViewEngine) { Sync-Source; Invoke-ViewEngineRun; exit 0 }
+if ($Run -and $ViewEngine) { $FrameworkRef = Get-AzeraFrameworkRef; $ClarityRef = Get-ClarityRef; Sync-Source; Invoke-ViewEngineRun; exit 0 }
 if ($Fetch -and $ViewEngine) { Get-ViewEngineResults; exit 0 }
 
-if ($Run) { Sync-Source; Invoke-RemoteRun; exit 0 }
+if ($Run) { $FrameworkRef = Get-AzeraFrameworkRef; Sync-Source; Invoke-RemoteRun; exit 0 }
 if ($Status) { Show-Status; exit 0 }
 if ($Fetch) { Get-Results; exit 0 }
 

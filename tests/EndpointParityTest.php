@@ -341,4 +341,80 @@ final class EndpointParityTest extends TestCase
                 . 're-exports the routes it was meant to refresh'
         );
     }
+
+    /**
+     * The Laravel warmer must load everything `bootstrap/app.php` needs to boot.
+     *
+     * `AppServiceProvider::boot()` resolves the footer values through the shared
+     * parser, `benchViewGlobalsFromGlobals()`. That is a plain function in no
+     * namespace, so composer cannot autoload it: every entry point requires
+     * `bench-view-globals.php` explicitly. `public/index-laravel.php` does.
+     *
+     * The warmer boots the SAME `bootstrap/app.php` and did not, from 2026-11-24
+     * (when the shared parser replaced two shared view constants) until 2026-12-02.
+     * The failure was invisible for the reason the next test pins: Laravel rendered
+     * the error and still exited 0, so the caller believed the cache had warmed.
+     * Every FPM Laravel block in that window measured a COLD route table.
+     *
+     * Checked as "the warmer requires the file", not behaviourally, because booting
+     * the app needs a console kernel and a database — see the ordering test above
+     * for the same trade-off.
+     */
+    public function testTheLaravelWarmerLoadsTheSameSharedParserAsTheEntryScript(): void
+    {
+        $warmer = (string) file_get_contents(self::repoRoot() . '/scripts/warm-laravel-routes.php');
+        $entry  = (string) file_get_contents(self::repoRoot() . '/public/index-laravel.php');
+
+        // Both files are source for the same boot; the require has to be in both.
+        foreach (['warmer' => $warmer, 'entry script' => $entry] as $what => $src) {
+            self::assertMatchesRegularExpression(
+                '/require(?:_once)?\s+(?:'
+                    . '\$root\s*\.\s*\'\/bench-view-globals\.php\''
+                    . '|__DIR__\s*\.\s*\'\/\.\.\/bench-view-globals\.php\')/',
+                $src,
+                "the laravel {$what} must require bench-view-globals.php — without it "
+                    . 'AppServiceProvider::boot() dies on an undefined function'
+            );
+        }
+    }
+
+    /**
+     * A Laravel boot failure must make the warmer exit NON-ZERO.
+     *
+     * This is the half that made the bug above silent. Laravel installs its own
+     * exception handler during bootstrap, and `HandleExceptions::handleException()`
+     * renders for the console and returns — it calls `exit(1)` only when the
+     * *exception handler itself* failed. An exception thrown out of `boot()` never
+     * reaches PHP's own handler, so the process exits 0.
+     *
+     * `deploy-lib.php::warmRouteCaches()` reports the output and continues, which is
+     * correct for a genuinely optional optimisation: a command that fails must not
+     * abort a multi-hour run. So the exit code is the ONLY signal it has, and the
+     * warmer has to make it true: 0 means "a table was written".
+     */
+    public function testTheLaravelWarmerExitsNonZeroWhenTheBootFails(): void
+    {
+        $source = (string) file_get_contents(self::repoRoot() . '/scripts/warm-laravel-routes.php');
+
+        $code = (string) preg_replace('#/\*.*?\*/#s', '', $source);
+        $code = (string) preg_replace('~//[^\n]*~', '', $code);
+
+        $try = strpos($code, 'try {');
+        $boot = strpos($code, "require \$root . '/apps/laravel/bootstrap/app.php'");
+        $catch = strpos($code, 'catch (Throwable');
+
+        self::assertNotFalse($try, 'the boot must be wrapped: Laravel swallows the exception otherwise');
+        self::assertNotFalse($catch, 'the boot must be wrapped in a Throwable catch');
+
+        self::assertLessThan($boot, $try, 'the try block must open before the app boots');
+        self::assertLessThan($catch, $boot, 'the catch must cover the boot, not sit before it');
+
+        // The handler has to leave a non-zero status, or the caller cannot tell.
+        $handler = substr($code, $catch);
+        self::assertMatchesRegularExpression(
+            '/exit\(\s*1\s*\)/',
+            $handler,
+            'the catch block must exit(1): a boot failure that returns 0 reads as "cache warmed"'
+        );
+    }
 }

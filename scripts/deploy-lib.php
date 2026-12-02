@@ -1187,7 +1187,7 @@ function workerLogTail(?string $logPath, int $lines = 25): string
 
 // --- http-bench child -------------------------------------------------------------------
 
-function runHttpBench(string $root, string $server, string $appKey, string $baseUrl, int $itersPerRun, int $runs, string $tmpJson, string $extraArgs = '', string $phpCli = ''): void
+function runHttpBench(string $root, string $server, string $appKey, string $baseUrl, int $itersPerRun, int $runs, string $tmpJson, string $extraArgs = '', string $phpCli = '', int $endpoints = 1): void
 {
     echo "  benchmarking {$server}/{$appKey} @ {$baseUrl}...\n";
     $cmd = sprintf(
@@ -1229,7 +1229,31 @@ function runHttpBench(string $root, string $server, string $appKey, string $base
 
     require_once __DIR__ . '/bench-lib.php';
 
-    $deadline      = microtime(true) + max(120, $itersPerRun * $runs * 0.05);
+    // The deadline is a STUCK-CHILD guard, not a work estimate, so it has to be
+    // sized from the work the block actually does — and the unit of that work is a
+    // single REQUEST, not a "run".
+    //
+    // Corrected twice on 2026-12-02, each time by aborting a healthy Laravel block:
+    //
+    //   v1  max(120, $itersPerRun * $runs * 0.05)   -> 500 s
+    //   v2  max(300, $endpoints * $runs * 0.25)     -> 300 s
+    //
+    // Neither multiplies by $itersPerRun, so both answer "how long is a handful of
+    // runs" when the question is "how long is endpoints x runs x ITERATIONS
+    // requests". Laravel needs 23 x 10 x 1000 x ~5.7 ms ~= 22 min; v1 allowed 500 s
+    // and v2 allowed 300 s, so both killed the block partway through and the
+    // `exit(1)` below took the whole 14-block suite with it.
+    //
+    // A budget of 0.05 s per REQUEST is ~9x the slowest entrant's real per-request
+    // cost, so it cannot fire on a healthy block, while a genuinely wedged child is
+    // still bounded to ~3 h instead of "forever". The liveness check below is the
+    // fast path for a stuck worker (90 s); this is only the backstop for a child
+    // that keeps answering `/echo` while never finishing.
+    //
+    // `max` keeps a floor for --boot-only/--mem-only passes, which run almost no
+    // timed work but still pay a server start.
+    $requests      = $endpoints * $runs * $itersPerRun;
+    $deadline      = microtime(true) + max(600, $requests * 0.05);
     $lastHealthy   = microtime(true);
     $stallSeconds  = 90;
     while (true) {
