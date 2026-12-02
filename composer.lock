@@ -6361,16 +6361,10 @@
         {
             "name": "sailantis/azera-framework",
             "version": "dev-main",
-            "source": {
-                "type": "git",
-                "url": "https://github.com/sailantis/azera-framework.git",
-                "reference": "6dbb1df5029e2a983582042f878d4d06da07bcb8"
-            },
             "dist": {
-                "type": "zip",
-                "url": "https://api.github.com/repos/sailantis/azera-framework/zipball/6dbb1df5029e2a983582042f878d4d06da07bcb8",
-                "reference": "6dbb1df5029e2a983582042f878d4d06da07bcb8",
-                "shasum": ""
+                "type": "path",
+                "url": "../azera-framework",
+                "reference": "cd7a45d76960b8c101c1b827fc7d3b71db745319"
             },
             "require": {
                 "ext-mbstring": "*",
@@ -6379,7 +6373,7 @@
                 "psr/event-dispatcher": "^1.0",
                 "psr/log": "^3.0",
                 "psr/simple-cache": "^3.0",
-                "sailantis/clarity-engine": "dev-main || ^0.6"
+                "sailantis/clarity-engine": "dev-main || ^0.7"
             },
             "require-dev": {
                 "illuminate/view": "^10.49",
@@ -6395,7 +6389,6 @@
                 "ext-mongodb": "PHP driver for MongoDB document persistence (Azera\\Orm\\Storage\\MongoStore)",
                 "mongodb/mongodb": "Required for MongoDB document persistence (Azera\\Orm\\Storage\\MongoStore) — install together with the ext-mongodb PHP extension. Optional: only tests/MongoLiveTest.php needs the real package; all other Mongo tests run against an in-memory fake"
             },
-            "default-branch": true,
             "bin": [
                 "bin/azera"
             ],
@@ -6405,7 +6398,19 @@
                     "Azera\\": "src/"
                 }
             },
-            "notification-url": "https://packagist.org/downloads/",
+            "autoload-dev": {
+                "psr-4": {
+                    "Azera\\Tests\\": "tests/"
+                }
+            },
+            "scripts": {
+                "test": [
+                    "phpunit"
+                ],
+                "bench:metadata-l2": [
+                    "php benchmarks/metadata-l2-cache.php"
+                ]
+            },
             "license": [
                 "MIT"
             ],
@@ -6430,21 +6435,17 @@
                 "issues": "https://github.com/sailantis/azera-framework/issues",
                 "source": "https://github.com/sailantis/azera-framework"
             },
-            "time": "2026-11-27T21:28:34+00:00"
+            "transport-options": {
+                "relative": true
+            }
         },
         {
             "name": "sailantis/clarity-engine",
             "version": "dev-main",
-            "source": {
-                "type": "git",
-                "url": "https://github.com/sailantis/clarity-engine.git",
-                "reference": "fa0719111e992c3ca5b74683d238fc8ba321f3b5"
-            },
             "dist": {
-                "type": "zip",
-                "url": "https://api.github.com/repos/sailantis/clarity-engine/zipball/fa0719111e992c3ca5b74683d238fc8ba321f3b5",
-                "reference": "fa0719111e992c3ca5b74683d238fc8ba321f3b5",
-                "shasum": ""
+                "type": "path",
+                "url": "../clarity-engine",
+                "reference": "95e233915f16b62424877244c5d44f353f0f5a8e"
             },
             "require": {
                 "ext-mbstring": "*",
@@ -6458,14 +6459,22 @@
                 "ext-intl": "Locale-aware formatting via IntlFormatModule (format_number, format_currency, format_date, ...)",
                 "ext-redis": "Caching translation lookups via RedisCachingLoader"
             },
-            "default-branch": true,
             "type": "library",
             "autoload": {
                 "psr-4": {
                     "Clarity\\": "src/"
                 }
             },
-            "notification-url": "https://packagist.org/downloads/",
+            "autoload-dev": {
+                "psr-4": {
+                    "Clarity\\Tests\\": "tests/"
+                }
+            },
+            "scripts": {
+                "test": [
+                    "phpunit"
+                ]
+            },
             "license": [
                 "MIT"
             ],
@@ -6488,7 +6497,9 @@
                 "issues": "https://github.com/sailantis/clarity-engine/issues",
                 "source": "https://github.com/sailantis/clarity-engine"
             },
-            "time": "2026-11-27T21:28:49+00:00"
+            "transport-options": {
+                "relative": true
+            }
         },
         {
             "name": "sailantis/volucer-worker",
