@@ -226,13 +226,39 @@ final class MarkdownReport
         }
 
         $out = [];
-        $out[] = '**Full comparison** — this page is a summary. The complete report, with every feature chart and the endpoint table for all six frameworks, is published at:';
+        $out[] = '**Full comparison** — this page is a summary. The complete report, with every feature chart and the endpoint table for all ' . $this->frameworkWord(count($this->store->apps())) . ' frameworks, is published at:';
         $out[] = '';
         foreach ($links as $label => $url) {
             $out[] = '- ' . $label . ' — <' . $url . '>';
         }
 
         return implode("\n", $out);
+    }
+
+    /**
+     * How many frameworks a page carries, spelled out.
+     *
+     * Derived from the dataset rather than typed as "six": the pack grew to
+     * seven when Phalcon joined, and every hardcoded "six" in the prose silently
+     * became false while the tables beside it listed seven rows. Words rather
+     * than digits because these sentences are read, and a numeral in flowing
+     * prose reads as a figure — which the report's own rule forbids in a sentence
+     * nothing recomputes.
+     */
+    private function frameworkWord(int $count): string
+    {
+        return match ($count) {
+            1 => 'one',
+            2 => 'two',
+            3 => 'three',
+            4 => 'four',
+            5 => 'five',
+            6 => 'six',
+            7 => 'seven',
+            8 => 'eight',
+            9 => 'nine',
+            default => (string) $count,
+        };
     }
 
     /**
@@ -1838,7 +1864,7 @@ final class MarkdownReport
             . "never bleeds into the next one. "
             . $this->probeRepeatNote($samples)
             . "\n\n"
-            . "All six frameworks are drawn on one shared MB axis. The **left cap** is the "
+            . 'All ' . $this->frameworkWord(count($apps)) . ' frameworks are drawn on one shared MB axis. The **left cap** is the '
             . "lightest probed endpoint, the "
             . "**dot** is the median endpoint, and the **right cap** is the heaviest. Every "
             . "mark is a measured endpoint rather than an interpolation, so each can be named — "
@@ -1996,7 +2022,8 @@ final class MarkdownReport
 
         return "## Resident worker memory\n\n"
             . "Read from inside the live worker after each endpoint, on an extra "
-            . "untimed request that never touches the latency numbers. All six frameworks are "
+            . "untimed request that never touches the latency numbers. All "
+            . $this->frameworkWord(count($apps)) . " frameworks are "
             . "drawn on one shared MB axis. The **left cap** is the PHP heap with the application "
             . "booted and **no request served** — the framework's own data structures, with "
             . "opcache bytecode excluded because it lives in shared memory. The **dot** is the "

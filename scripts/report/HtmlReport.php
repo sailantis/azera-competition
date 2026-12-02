@@ -313,7 +313,8 @@ HTML;
                 );
             }
             $linkBlock = "\n  <section class=\"links\">\n    <h2>Full comparison</h2>\n    <p>This page is a"
-                . " summary. The complete report, with every feature chart and the endpoint table for all six"
+                . " summary. The complete report, with every feature chart and the endpoint table for all "
+                . $this->frameworkWord(count($apps))
                 . " frameworks, is published at:</p>\n    <ul>{$items}\n    </ul>\n  </section>";
         }
         $body = <<<HTML
@@ -342,6 +343,30 @@ HTML;
     private function yesNo(bool $b): string
     {
         return $b ? 'yes' : 'no';
+    }
+
+    /**
+     * How many frameworks a page carries, spelled out.
+     *
+     * Derived rather than typed as "six": the pack grew to seven when Phalcon
+     * joined, and a hardcoded count silently became false while the table beside
+     * it listed seven rows. The Markdown report carries the identical helper, so
+     * the two views cannot word one dataset differently.
+     */
+    private function frameworkWord(int $count): string
+    {
+        return match ($count) {
+            1 => 'one',
+            2 => 'two',
+            3 => 'three',
+            4 => 'four',
+            5 => 'five',
+            6 => 'six',
+            7 => 'seven',
+            8 => 'eight',
+            9 => 'nine',
+            default => (string) $count,
+        };
     }
 
     /**

@@ -294,7 +294,7 @@ return [
         [
             'file'     => 'view-engine.html',
             'title'    => 'Template engine benchmark',
-            'subtitle' => 'Six template engines rendering one identical page. Not the full-stack suite: this isolates the template layer, comparing Clarity and Native against Twig, Blade, Plates and Stempler.',
+            'subtitle' => 'Seven template engines rendering one identical page. Not the full-stack suite: this isolates the template layer, comparing Clarity and Native against Twig, Blade, Plates, Stempler and Latte.',
             // Kept in step with veEngineMeta() in scripts/view-engine-report.php,
             // which is the table the charts themselves draw from. This list is
             // the dashboard card's legend only, so it cannot be read from that
