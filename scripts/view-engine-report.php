@@ -487,8 +487,22 @@ function vePageMeta(): array
 {
     return [
         'sample' => [
-            'label' => 'Scalars',
-            'about' => 'a layout, an included partial, a loop over scalars with a filter, and a nested loop inside it',
+            // `Nested loops`, not `Scalars`. The page's DATA is scalars, but the
+            // data type is not what it measures: it is the only shape whose
+            // iteration nests (200 items, each emitting a label plus ten inner
+            // spans), which makes it the HEAVIEST page in the set — 2,410 tags
+            // against `entities`' 615 — and therefore the slowest render. Called
+            // `Scalars` it read as "the simplest data type, so the cheapest
+            // render", and a reader met the most expensive one instead.
+            //
+            // The name describes the STRUCTURE the timing is attributable to,
+            // matching the other shapes (`Objects as arrays` names an access
+            // shape, `Mixed` names a workload). See pages.php, where the page
+            // key stays `sample`.
+            'label' => 'Nested loops',
+            'about' => 'a layout, an included partial, a loop over 200 items that each emit a filtered label and a '
+                . 'nested loop of ten spans — the only shape whose iteration nests, and so the largest render '
+                . 'in the set',
         ],
         'mixed' => [
             'label' => 'Mixed',
@@ -496,7 +510,12 @@ function vePageMeta(): array
         ],
         'entities' => [
             'label' => 'Objects',
-            'about' => 'objects instead of scalars: two properties, a nested object, a nullable property behind a default, and an array inside an object',
+            // Deliberately does NOT say "objects instead of scalars". That
+            // contrasted this page with the `sample` page, which is no longer
+            // published as "Scalars" — and the contrast was never what these
+            // figures measure anyway. What they cost is stated directly.
+            'about' => 'two properties, a nested object, a nullable property behind a default, and an array '
+                . 'inside an object',
         ],
         'entities-array' => [
             'label' => 'Objects as arrays',
@@ -1649,20 +1668,24 @@ function vePublish(string $target, array $rows, array $env, array $charts, strin
             'mdFile' => $root . '/clarity-engine/docs/08-benchmark.md',
             'sweep'  => true,
             'file'   => [], // default: <page>-<kind>.svg
-            // The shapes THIS page covers, stated by name rather than "all".
+            // The shapes THIS page covers, in the order it presents them.
             //
-            // The page's own opening line promises "four rendering shapes", so
-            // three of them are rendered here and the fourth (Objects as arrays)
-            // is linked one page away: it isolates property-access cost rather
-            // than showing a page a reader would write, so its figures belong
-            // beside Objects where a reader can compare them.
+            // OBJECTS FIRST, AS A PAIR. `Objects` and `Objects as arrays` are the
+            // same content, in the same order, with the same values, held two
+            // ways — so the difference between them is the access shape and
+            // nothing else. They only read that way when they are adjacent, which
+            // is why they lead and why nothing sits between them.
             //
-            // Scalars IS here even though it is the headline: it is the one shape
-            // a reader can hold entirely in their head (a loop over integers and
-            // a nested loop), which makes it the baseline that gives the other
-            // three their meaning — and it was the only shape this page named in
-            // its intro without ever showing.
-            'shapes' => ['sample', 'mixed', 'entities'],
+            // Then `Mixed` (the heavy escape/loop page), then `Nested loops` —
+            // the only shape whose iteration nests, and therefore the largest
+            // render in the set.
+            //
+            // NOTE this order is the DOCS PAGE only. It does not move the site's
+            // headline, which stays `sample` (see vePages()). The headline's
+            // charts are stored under unprefixed names — the published API that
+            // clarity-engine's README and azera-framework's design doc embed —
+            // so the headline is fixed by those consumers, not by presentation.
+            'shapes' => ['entities', 'entities-array', 'mixed', 'sample'],
             'kinds'  => 'all',
             // This target OWNS its Markdown file and writes it whole on first
             // publish. `framework` splices a region into a document it does not

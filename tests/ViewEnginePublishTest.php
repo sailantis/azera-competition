@@ -1052,8 +1052,8 @@ final class ViewEnginePublishTest extends TestCase
         self::runGenerator($ds, $out, '');
 
         $md = (string) file_get_contents($out . '/view-engine.md');
-        self::assertStringContainsString("\n## Scalars\n", $md, 'the headline shape must be named');
-        $name = strpos($md, "\n## Scalars\n");
+        self::assertStringContainsString("\n## Nested loops\n", $md, 'the headline shape must be named');
+        $name = strpos($md, "\n## Nested loops\n");
         $time = strpos($md, "\n## Time per render\n");
         self::assertNotFalse($time, 'the headline still carries its chart sections');
         self::assertLessThan(
@@ -1061,9 +1061,9 @@ final class ViewEnginePublishTest extends TestCase
             $name,
             'the name must come BEFORE the first chart, or it names nothing the reader can see yet'
         );
-        // The shape that renders it, not just its label: `Scalars` is a name, and
-        // a name with no statement of what was measured is the original problem.
-        self::assertStringContainsString('a loop over scalars with a filter', $md);
+        // The shape that renders it, not just its label: `Nested loops` is a name,
+        // and a name with no statement of what was measured is the original problem.
+        self::assertStringContainsString('a nested loop of ten spans', $md);
 
         // A later shape is "another", not "a second" — false once there are two.
         self::assertStringContainsString('## Mixed — another rendering shape', $md);
@@ -1071,7 +1071,7 @@ final class ViewEnginePublishTest extends TestCase
 
         // The HTML page is the same document in another rendering.
         $html = (string) file_get_contents($out . '/view-engine.html');
-        $h2   = strpos($html, '<h2>Scalars</h2>');
+        $h2   = strpos($html, '<h2>Nested loops</h2>');
         $fig  = strpos($html, '<figure>');
         self::assertNotFalse($h2, 'the HTML page must name the headline shape too');
         self::assertNotFalse($fig, 'the HTML page must still draw its figures');
@@ -1081,7 +1081,7 @@ final class ViewEnginePublishTest extends TestCase
         $single = dirname(__DIR__) . '/temp/tmp-ve-single-page';
         self::runGenerator(self::datasetFile(dirname(__DIR__) . '/temp'), $single, '');
         $one = (string) file_get_contents($single . '/view-engine.md');
-        self::assertStringNotContainsString('## Scalars', $one, 'a lone shape is not named');
+        self::assertStringNotContainsString('## Nested loops', $one, 'a lone shape is not named');
         self::assertStringNotContainsString('another rendering shape', $one);
     }
 
@@ -1093,9 +1093,10 @@ final class ViewEnginePublishTest extends TestCase
      *  - the page is created rather than spliced (it is wholly generated, so
      *    there is no hand-written prose of the target's to preserve);
      *  - it carries every shape INCLUDING the headline, since it is the one place
-     *    a reader sees them all, in the order the page's intro states — Scalars as
-     *    the baseline, then the two heavier shapes, with Objects-as-arrays linked
-     *    from Objects rather than duplicated;
+     *    a reader sees them all, in the order the page's intro states — Objects
+     *    first, immediately followed by Objects as arrays, because those two are
+     *    the same content held two ways and only read as a comparison when they
+     *    are adjacent. Then Mixed, and last Nested loops, the largest render;
      *  - its charts go to `docs/images/benchmarks/`, a directory this generator
      *    created and therefore may sweep — while clarity's SHARED
      *    `docs/images/` is never written to at all (pinned separately by
@@ -1104,10 +1105,10 @@ final class ViewEnginePublishTest extends TestCase
     public function testTheDocsTargetPublishesEveryShapeToItsOwnPageAndDirectory(): void
     {
         $sib = self::scratchTree();
-        // The THREE-shape fixture: this target publishes `mixed` and `entities`,
-        // so the fixture must carry both or the test could only observe the
-        // failure to publish the second of them.
-        $ds  = self::twoPageDatasetFile(dirname(__DIR__) . '/temp', ['sample', 'mixed', 'entities']);
+        // A FOUR-shape fixture: this target publishes all four shapes its own
+        // intro names, so the fixture must carry every one of them or the test
+        // could only observe the failure to publish the later shapes.
+        $ds  = self::twoPageDatasetFile(dirname(__DIR__) . '/temp', ['sample', 'mixed', 'entities', 'entities-array']);
         $out = dirname(__DIR__) . '/temp/tmp-ve-docs-shapes';
 
         require_once dirname(__DIR__) . '/scripts/view-engine-report.php';
@@ -1136,20 +1137,15 @@ final class ViewEnginePublishTest extends TestCase
         self::assertStringContainsString('<!-- view-engine:begin -->', $md);
         self::assertStringContainsString('<!-- view-engine:end -->', $md);
 
-        // The shapes the page covers: three of the four its opening line names,
-        // with the fourth (Objects as arrays) linked one page away.
-        foreach (['Scalars', 'Mixed', 'Objects'] as $label) {
+        // The shapes the page covers: all FOUR its opening line names, so the
+        // page cannot promise shapes it does not show.
+        foreach (['Nested loops', 'Mixed', 'Objects', 'Objects as arrays'] as $label) {
             self::assertStringContainsString("## {$label}", $md, "the page must carry the {$label} shape");
         }
-        self::assertStringNotContainsString(
-            '## Objects as arrays',
-            $md,
-            'Objects as arrays isolates property access and is linked from Objects, not duplicated here'
-        );
 
         // Each shape's own table, so a shape's chart and its numbers agree.
         self::assertSame(
-            3,
+            4,
             substr_count($md, '| Engine | First render (ms) |'),
             'every published shape needs its own table, or a chart has no numbers beside it'
         );
@@ -1157,15 +1153,24 @@ final class ViewEnginePublishTest extends TestCase
         // The charts landed in the directory this generator owns, under
         // page-prefixed names — clarity-engine's README embeds
         // `mixed-render-time.svg`, so that target never uses a bare chart name.
-        foreach (['sample-render-time.svg', 'mixed-render-time.svg', 'entities-render-time.svg'] as $svg) {
+        foreach ([
+            'sample-render-time.svg',
+            'mixed-render-time.svg',
+            'entities-render-time.svg',
+            'entities-array-render-time.svg',
+        ] as $svg) {
             self::assertFileExists($sib . '/clarity-engine/docs/images/benchmarks/' . $svg);
         }
-        // A shape the page does NOT publish must leave no chart behind: the
-        // swept directory belongs to this generator, so a stale figure would
-        // keep being served with nothing on the page referring to it.
-        self::assertFileDoesNotExist(
-            $sib . '/clarity-engine/docs/images/benchmarks/entities-array-render-time.svg',
-            'an unpublished shape must not leave a chart behind in the swept directory'
+
+        // Every shape on the page has a chart for every kind, and the swept
+        // directory holds nothing the page does not refer to: it belongs to this
+        // generator, so a stale figure would keep being served with nothing on
+        // the page referring to it.
+        $published = 4 * count(veChartOrder());
+        self::assertCount(
+            $published,
+            glob($sib . '/clarity-engine/docs/images/benchmarks/*.svg') ?: [],
+            "the swept directory must hold exactly the {$published} charts the four shapes use"
         );
 
         // Idempotent: a second publish replaces the region, not the page.

@@ -65,20 +65,33 @@ require_once __DIR__ . '/view-engine-report.php';
  * THREE SHAPES, ONE SECTION. They are not interchangeable views of one number:
  * each changes what a render actually costs, so together they answer "how does
  * this engine behave on the page I am writing" rather than "who wins one
- * synthetic page". The order is deliberate — the heavy page leads, because its
- * per-access cost is what separates the engines and it was the honest headline
- * before this section had a switch; Objects is the shape most real templates
- * are; Scalars closes it as the baseline the other two are read against.
+ * synthetic page".
  *
- * `sample` is FROZEN: every previously published Clarity figure was measured on
- * it, so showing it here keeps this section comparable with the archive.
+ * ORDER. The two access shapes lead as a pair — `Objects` then `Objects as
+ * arrays` — because they are the same content in the same order with the same
+ * values, held two ways, so the gap between them is the access shape and
+ * nothing else. That comparison only reads when the two are adjacent. `Mixed`
+ * follows as the heavy escape/loop page.
+ *
+ * This used to lead with the heavy page on the grounds that its per-access cost
+ * is what separates the engines. True, but it made the pair non-adjacent and
+ * left the section opening on a page whose figure is hard to read without the
+ * rest.
+ *
+ * `sample` (published as `Nested loops`) is NOT in this strip, and its absence
+ * is a decision rather than an oversight: it is the largest render in the set
+ * and the easiest figure to misread out of context, and the docs page carries
+ * it for a reader who wants the full four-shape comparison. `sample` remains
+ * the DATASET's headline — every previously published Clarity figure was
+ * measured on it — so it is still what the site page and the consumer repos
+ * describe; it is just not one of these three tabs.
  *
  * Adding a page here is one edit plus its row in chPageMeta(); every chart file
- * name carries its page, so a fourth cannot collide. A page the dataset did not
+ * name carries its page, so another cannot collide. A page the dataset did not
  * measure is DROPPED rather than rendered as an empty tab — bench-switch.ts
  * requires tabs and panels one-for-one before it drives a section at all.
  */
-const CH_PAGES = ['mixed', 'entities', 'sample'];
+const CH_PAGES = ['entities', 'entities-array', 'mixed'];
 
 /** Where the homepage serves the generated charts from (URL, not a path). */
 const CH_CHART_URL = '/assets/images/clarity/benchmarks';
@@ -92,8 +105,21 @@ const CH_CHART_URL = '/assets/images/clarity/benchmarks';
 const CH_PARTIAL_FILE = 'views/partials/clarity/bench-section.clarity.html';
 
 /**
- * The three charts, in reading order, and the words a reader gets instead of the
- * picture.
+ * The charts this section publishes, in reading order, and the words a reader
+ * gets instead of the picture.
+ *
+ * TWO FIGURES, NOT THREE. `memory` was removed from the homepage on 2026-12-02,
+ * and the reason is legibility rather than shame: the chart's x-axis is shared
+ * by every engine, and one engine's retained/peak spread compresses every other
+ * bar into the left third of the plot. On the published v0.7.0 run Latte's peak
+ * sat at ~8.3 MB against a ~3 MB field, so six of seven rows were unreadable and
+ * the two numbers a reader can act on — the heap retained after a run, and the
+ * run's high-water mark — were visible only for Latte. A chart whose shape is
+ * set by its outlier is not a comparison.
+ *
+ * The figure is still published: `veChartOrder()` draws it for the competition
+ * site and for clarity-engine's docs, where it sits in a per-shape section with
+ * its own table beside it and a reader can see the numbers the bar compresses.
  *
  * `title` is the tile's heading and `mode` its qualifier, both LIVE TEXT: the
  * chart itself is an <img>, so a reader using a screen reader who reaches the
@@ -130,13 +156,6 @@ function chChartMeta(): array
             'note'  => 'The first request after a deploy: engine classes load, the template compiles, the '
                 . 'cache is written and the page renders once.',
         ],
-        'memory' => [
-            'file'  => 'homepage-%s-memory.svg',
-            'title' => 'Memory per run',
-            'mode'  => 'retained heap',
-            'note'  => 'The heap a whole run still holds after a garbage collection, and the run\'s '
-                . 'high-water mark, each read in its own fresh process.',
-        ],
     ];
 }
 
@@ -160,14 +179,26 @@ function chPageMeta(): array
         ],
         'entities' => [
             'label' => 'Objects',
-            'about' => 'Objects instead of scalars: two properties, a nested object, a nullable property '
-                . 'behind a default, and an array inside an object — the shape most real templates are, '
-                . 'and the only page where property access itself is on the clock.',
+            'about' => 'Two properties, a nested object, a nullable property behind a default, and an array '
+                . 'inside an object — the shape most real templates are, and the only page where property '
+                . 'access itself is on the clock.',
+        ],
+        'entities-array' => [
+            'label' => 'Objects as arrays',
+            'about' => 'The same content in the same order with the same values held as nested arrays and '
+                . 'read by key instead of by property — so the difference from the tab beside it is the '
+                . 'access shape and nothing else.',
         ],
         'sample' => [
-            'label' => 'Scalars',
-            'about' => 'A loop over scalars with a filter and a nested loop: the smallest page, and the '
-                . 'baseline the two above are read against.',
+            // `Nested loops`, not `Scalars` — see vePageMeta() in
+            // view-engine-report.php for the full reason. The page's data is
+            // scalars, but what its timing measures is structure: it is the only
+            // shape whose iteration nests, so it emits the most markup and
+            // renders slowest. The two tables must agree or the same shape is
+            // published under two names.
+            'label' => 'Nested loops',
+            'about' => 'A loop over 200 items, each emitting a filtered label and a nested loop of ten spans: '
+                . 'the only shape whose iteration nests, so the largest render here — and the slowest.',
         ],
     ];
 }
@@ -277,28 +308,17 @@ function chEntrantPhrase(array $rows): string
 }
 
 /**
- * Draw one page's three charts and return their SVG, keyed by chart kind.
+ * Draw every page's charts. TWO now, not three — see chChartMeta().
  *
- * The charts are drawn by the report's own functions — `veRenderTimeChart()`,
- * `veWarmCostChart()`, `veMemoryChart()` — rather than by a second set of calls
- * assembled here. A product-page figure and the published figure for the same
- * run are therefore the same drawing, not two drawings of one dataset that can
- * drift apart in an axis, a colour or a caption.
- *
- * They write into a scratch directory because their contract is "draw to a
- * directory, return the file key"; the caller decides the homepage's file names.
- * The scratch directory is removed either way, so a failed run cannot leave
- * half-drawn figures behind in the asset tree.
- *
- * @param list<array<string,mixed>> $rows rows of ONE page (see veRowsForPage)
- * @return array<string,string> chart kind => SVG
- */
-/**
- * Draw every page's three charts.
- *
- * Keyed by page first, then kind, because the same three figures are drawn once
- * per rendering shape and a caller must not be able to pair one page's bars with
+ * Keyed by page first, then kind, because the same figures are drawn once per
+ * rendering shape and a caller must not be able to pair one page's bars with
  * another page's numbers — the keys make that mismatch unrepresentable.
+ *
+ * The kind list comes from `chChartOrder()`, which is `array_keys(chChartMeta())`.
+ * It is NOT written out again here: when `memory` was dropped from the homepage,
+ * a second hardcoded list in this function kept drawing it, so the section
+ * published two charts while the generator claimed two and produced a third.
+ * One list, one authority.
  *
  * @param list<list<array<string,mixed>>> $rowsByPage page => rows, in CH_PAGES order
  * @return array<string,array<string,string>> page => kind => SVG
@@ -310,15 +330,20 @@ function chCharts(array $env, array $rowsByPage): array
         throw new RuntimeException("cannot create scratch directory {$tmp}");
     }
 
+    $draw = [
+        'render-time' => static fn(array $rows, array $env, string $tmp, string $page): string
+            => veRenderTimeChart($rows, $env, $tmp, $page),
+        'warm-cost'   => static fn(array $rows, array $env, string $tmp, string $page): string
+            => veWarmCostChart($rows, $env, $tmp, $page),
+        'memory'      => static fn(array $rows, array $env, string $tmp, string $page): string
+            => veMemoryChart($rows, $env, $tmp, $page),
+    ];
+
     $out = [];
     try {
         foreach ($rowsByPage as $page => $rows) {
-            $keys = [
-                'render-time' => veRenderTimeChart($rows, $env, $tmp, $page),
-                'warm-cost'   => veWarmCostChart($rows, $env, $tmp, $page),
-                'memory'      => veMemoryChart($rows, $env, $tmp, $page),
-            ];
-            foreach ($keys as $kind => $key) {
+            foreach (chChartOrder() as $kind) {
+                $key = $draw[$kind]($rows, $env, $tmp, $page);
                 // An empty key means the function declined to draw — a dataset
                 // that lacks the columns for that figure. The function still
                 // writes (and returns) a key when SvgChart yields nothing, so
@@ -740,14 +765,20 @@ foreach ([dirname($partialPath), $chartsDir] as $dir) {
 
 // The chart directory persists between renders, so a chart this script has
 // STOPPED drawing would keep sitting in the homepage's asset tree and keep being
-// served — a figure no page embeds any more, still reachable by URL. The glob is
-// narrow on purpose: it covers only this section's charts (`homepage-<page>-*`),
-// so a hand-drawn illustration dropped in beside them (or another section's
-// charts) is not deleted by a re-render.
-foreach (CH_PAGES as $page) {
-    foreach (glob($chartsDir . '/homepage-' . $page . '-*.svg') ?: [] as $stale) {
-        @unlink($stale);
-    }
+// served — a figure no page embeds any more, still reachable by URL.
+//
+// The glob covers the whole `homepage-*` family, NOT just the pages in CH_PAGES.
+// It used to iterate CH_PAGES, which swept the charts of every page still
+// published and silently left behind the ones of a page that had just been
+// REMOVED from the strip — exactly the case that matters. Dropping `sample` from
+// the tabs on 2026-12-02 left three `homepage-sample-*` charts in `public/`,
+// still served, referring to a page the section no longer showed.
+//
+// `homepage-` is this script's own namespace (see chChartMeta()), and the
+// directory holds nothing else — a hand-drawn illustration or another section's
+// charts live under a different prefix and are untouched.
+foreach (glob($chartsDir . '/homepage-*.svg') ?: [] as $stale) {
+    @unlink($stale);
 }
 
 $written = 0;

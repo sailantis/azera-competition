@@ -192,7 +192,7 @@ final class ViewEngineProseTest extends TestCase
     private static function generatedPages(): array
     {
         return [
-            'clarity-engine/docs/08-benchmark.md' => ['## Mixed', '## Objects'],
+            'clarity-engine/docs/08-benchmark.md' => ['## Objects', '## Objects as arrays', '## Mixed', '## Nested loops'],
         ];
     }
 
@@ -314,8 +314,8 @@ final class ViewEngineProseTest extends TestCase
      *
      * Its page list is stated here rather than inferred, because the shapes it
      * publishes are a decision: the page's own opening line promises "four
-     * rendering shapes", so it carries three of them (Scalars, Mixed, Objects)
-     * and links the fourth (Objects as arrays) one page away.
+     * rendering shapes", so it carries all four — including Objects as arrays,
+     * the access-shape control read against Objects immediately above it.
      */
     public function testTheDedicatedBenchmarkPageIsGeneratedAndScoped(): void
     {
@@ -331,10 +331,11 @@ final class ViewEngineProseTest extends TestCase
                 self::assertStringContainsString($heading, $body, "{$rel} must carry {$heading}");
             }
 
-            // The opening line promises four shapes; three are rendered here and
-            // the fourth is linked. Scalars is the baseline those three are read
-            // against, so its absence would leave the page's own premise unmet.
-            self::assertStringContainsString('## Scalars', $body, "{$rel} must carry the Scalars shape");
+            // The opening line promises four shapes, so the page must carry all
+            // four. Scalars (`sample`) is the page whose timing is easiest to
+            // misread, because it is the largest render rather than the
+            // baseline — its absence would leave the set unexplained.
+            self::assertStringContainsString('## Nested loops', $body, "{$rel} must carry the Nested loops shape");
 
             // Figures live in tables and charts, never in a sentence.
             $prose = (string) preg_replace('/^\|.*$/m', '', $body);

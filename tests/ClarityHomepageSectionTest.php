@@ -16,10 +16,11 @@ use PHPUnit\Framework\TestCase;
  * from the Azera section — the parts that made a second generator necessary
  * rather than a flag on the first:
  *
- *  1. THREE PAGES, ONE SWITCH. The section publishes the `mixed`, `entities` and
- *     `sample` shapes as switchable panels, and refuses a dataset that measured
- *     none of them rather than falling back to a different shape's numbers under
- *     the same heading. A page the dataset lacks is dropped from the strip.
+ *  1. THREE PAGES, ONE SWITCH. The section publishes the `entities`,
+ *     `entities-array` and `mixed` shapes as switchable panels, and refuses a
+ *     dataset that measured none of them rather than falling back to a
+ *     different shape's numbers under the same heading. A page the dataset
+ *     lacks is dropped from the strip.
  *  2. A PROGRESSIVE SWITCH. Every panel is rendered visible and the strip is
  *     driven only by bench-switch.ts, so a reader without JS sees the shapes
  *     stacked rather than a dead control. Tabs and panels must be one-for-one.
@@ -80,7 +81,9 @@ final class ClarityHomepageSectionTest extends TestCase
 
     public function testTheSectionDrawsEveryPublishedPage(): void
     {
-        self::assertSame(['mixed', 'entities', 'sample'], \CH_PAGES);
+        // The two access shapes lead as a pair, then the heavy page. A reorder
+        // that separates Objects from Objects as arrays fails here.
+        self::assertSame(['entities', 'entities-array', 'mixed'], \CH_PAGES);
         [$env, $results] = $this->dataset();
         self::assertSame(
             \CH_PAGES,
@@ -98,9 +101,10 @@ final class ClarityHomepageSectionTest extends TestCase
         self::assertSame(\CH_PAGES, array_keys($charts), 'every page draws a chart set');
         foreach ($charts as $page => $byKind) {
             self::assertSame(
-                ['render-time', 'warm-cost', 'memory'],
+                ['render-time', 'warm-cost'],
                 array_keys($byKind),
-                "the three figures the {$page} page publishes"
+                "the two figures the {$page} page publishes — memory was dropped from the homepage "
+                    . 'because one engine\'s outlier peak compressed every other bar'
             );
             foreach ($byKind as $kind => $svg) {
                 self::assertStringContainsString(
@@ -346,7 +350,13 @@ final class ClarityHomepageSectionTest extends TestCase
 
         self::assertSame(2, preg_match_all('/class="bench-tab"/', $section));
         self::assertSame(2, preg_match_all('/class="bench-panel"/', $section));
-        self::assertStringNotContainsString('bench-clarity-entities', $section, 'a dropped page left a panel behind');
+        // Match the exact ids, not a prefix: `bench-clarity-entities` is a
+        // substring of `bench-clarity-entities-array`, so a prefix assertion
+        // fails as soon as both shapes are in the strip — and it would equally
+        // have passed while the WRONG page was dropped.
+        self::assertStringNotContainsString('id="bench-clarity-entities"', $section, 'a dropped page left a panel behind');
+        self::assertStringNotContainsString('id="bench-clarity-entities-tab"', $section, 'a dropped page left a tab behind');
+        self::assertStringContainsString('id="bench-clarity-entities-array"', $section, 'the remaining pages must still render');
     }
 
     /**
@@ -409,5 +419,42 @@ final class ClarityHomepageSectionTest extends TestCase
 
         self::assertStringNotContainsString('-local-', basename($chosen));
         self::assertStringNotContainsString('-nojit', basename($chosen));
+    }
+
+    /**
+     * The stale-chart sweep must cover pages that are NO LONGER published.
+     *
+     * The directory the homepage serves its charts from persists between
+     * renders, so a chart this script stops drawing keeps being served at its
+     * URL with nothing embedding it. The sweep is the only thing that removes
+     * them.
+     *
+     * It used to iterate `CH_PAGES` — the pages still in the strip — which swept
+     * exactly the charts that were about to be rewritten and silently LEFT the
+     * charts of a page that had just been dropped. Removing `sample` from the
+     * tabs on 2026-12-02 left three `homepage-sample-*.svg` files in `public/`,
+     * still reachable and describing a shape the section no longer showed.
+     *
+     * Asserted on the SOURCE because the sweep only runs in the writing path,
+     * and the failure is a stale FILE, which a renderer test cannot observe
+     * without writing into the real homepage tree.
+     */
+    public function testTheStaleSweepCoversPagesThatWereRemovedFromTheStrip(): void
+    {
+        $src = (string) file_get_contents(__DIR__ . '/../scripts/clarity-homepage-report.php');
+
+        self::assertMatchesRegularExpression(
+            '/foreach \(glob\(\$chartsDir \. \'\/homepage-\*\.svg\'\)/',
+            $src,
+            'the sweep must glob the whole homepage-* family; iterating CH_PAGES leaves the '
+                . 'charts of a just-removed page behind'
+        );
+
+        // The old shape: a glob built from the page key, inside a CH_PAGES loop.
+        self::assertDoesNotMatchRegularExpression(
+            '/foreach \(CH_PAGES as \$page\)\s*\{\s*foreach \(glob\(\$chartsDir \. \'\/homepage-\' \. \$page/s',
+            $src,
+            'sweeping per CH_PAGES page cannot remove a page that is no longer in CH_PAGES'
+        );
     }
 }
