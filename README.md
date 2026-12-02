@@ -516,6 +516,15 @@ order, because the API route is the narrower question and leads the two data tab
 The section never needs hand-editing. Re-run the script after a re-measure and the
 numbers, the alt text, the captions and the server versions all move together.
 
+**Regenerating it is part of publishing, not a separate chore.** `-Fetch` runs
+this script immediately after `report.php --publish=framework`, because both read
+the same dataset and both are public. Leaving it out is not hypothetical: the
+framework docs were republished from the v0.7.0 run while the product page kept a
+chart drawn from the previous run, so one release was described by two different
+numbers on two pages and neither repository compares them. The chart a reader saw
+read `0.175 ms` while the report read `0.176 ms`, which looks like a rounding
+difference and was in fact a whole run apart.
+
 ## The Clarity homepage section
 
 `scripts/clarity-homepage-report.php` generates the benchmark section of the
@@ -523,7 +532,7 @@ Clarity Engine product page on the Sailantis homepage, from the same view-engine
 dataset the published template-engine comparison uses:
 
 ```bash
-php scripts/clarity-homepage-report.php                    # newest full run, straight into ../sailantis-homepage
+php scripts/clarity-homepage-report.php                    # newest full JIT-on run, straight into ../sailantis-homepage
 php scripts/clarity-homepage-report.php --dry-run          # render and report, write nothing
 php scripts/clarity-homepage-report.php --dataset=benchmarks/view-engine/<run>.json
 php scripts/clarity-homepage-report.php --homepage=<checkout> --chart-url=/assets/images/clarity/benchmarks
@@ -538,17 +547,29 @@ It reuses `view-engine-report.php`'s chart functions rather than drawing its own
 so a product-page figure and the corresponding figure on `docs/benchmarks/view-engine.html`
 are the same drawing — they cannot drift apart in an axis, a colour or a caption.
 
-**Only the `mixed` page.** The comparison covers four rendering shapes; this
-section publishes the heavy page, where every flat value is emitted twice and
-every row contributes six field reads, with all values HTML-special so the escape
-path does real work. That is the shape whose ranking is decided by per-access
-cost rather than render noise. The other three shapes stay on the published
-report, one link away.
+**All three shapes, switchable.** The comparison covers four rendering shapes;
+this section publishes three — `mixed` (the heavy page, where every flat value is
+emitted twice and every row contributes six field reads, with all values
+HTML-special so the escape path does real work), `entities` (object-property
+access instead of array reads) and `sample` (the scalar page: no loops, no
+escaping, the floor of the engine's own cost). `mixed` leads because its ranking is
+decided by per-access cost rather than render noise.
 
-**No tab switch.** The Azera and Volucer sections switch between *routes* — three
-questions, one at a time. Here there is one page and three short questions about
-it, so the tiles are simply stacked, and the partial emits no `data-bench-panels`:
-`bench-switch.ts` drives only strips that opt in.
+The fourth, `entities-array`, stays on the published report one link away: it is a
+variant of `entities` that differs only in how the row is fetched, and it would be
+a fourth tab asking a question the other three do not.
+
+**A tab switch, like the Azera section.** The strip is a progressive
+`bench-switch` — every panel is rendered visible and in order, and
+`bench-switch.ts` is the only thing that hides any of them, so a reader without the
+bundle sees the three shapes stacked rather than a dead strip. The tab order is
+`mixed`, `entities`, `sample`.
+
+**The default dataset is the JIT-ON headline, by name.** `-nojit` A/B arms are
+full-budget and valid, and they are always newer than the run they were measured
+against, so an mtime sort would republish this page on the slower arm without
+changing a word of the footnote. The selector excludes them by name and
+`--dataset` is the only way to render one.
 
 `--dataset` defaults to the newest `benchmarks/view-engine/view-engine-*.json`,
 ignoring the `-local-` smoke runs. Those carry a budget two orders of magnitude

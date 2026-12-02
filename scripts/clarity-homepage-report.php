@@ -212,11 +212,21 @@ function chChartOrder(): array
 /**
  * The dataset a bare `php scripts/clarity-homepage-report.php` renders.
  *
- * The newest `view-engine-*.json` beside the harness, ignoring the `-local-`
- * smoke runs: those are short local spot-checks (`--iterations-per-run=300`)
- * that are not comparable with a full run, and picking one by mtime would
- * publish a 300x budget on a page whose footnote says otherwise. A caller who
- * wants one says so with --dataset.
+ * The newest `view-engine-*.json` beside the harness, ignoring two kinds of
+ * file that are real measurements but are not THE headline:
+ *
+ *  - `-local-` smoke runs. These are short local spot-checks
+ *    (`--iterations-per-run=300`) that are not comparable with a full run, so
+ *    picking one by mtime would publish a 300x budget on a page whose footnote
+ *    says otherwise.
+ *  - `-nojit` A/B arms. The JIT-off comparison is measured at full budget and is
+ *    perfectly valid, which is exactly what makes it dangerous here: it is
+ *    always newer than the headline run it was measured against, so an mtime
+ *    sort would republish the page on the slower arm and the footnote would not
+ *    change a word. The charts state the PHP build but not whether JIT was on
+ *    (see `chCharts()`), so nothing downstream would catch it.
+ *
+ * A caller who wants either one says so with --dataset.
  *
  * Returns null when there is no dataset at all, so the driver can fail with the
  * paths it looked in rather than with a glob string.
@@ -227,6 +237,7 @@ function chDefaultDataset(): ?string
     $candidates = array_values(array_filter(
         $candidates,
         static fn(string $path): bool => !str_contains(basename($path), '-local-')
+            && !str_contains(basename($path), '-nojit')
     ));
     if ($candidates === []) {
         return null;

@@ -715,6 +715,26 @@ function Get-Results {
     }
     else {
         php scripts/report.php --dataset="results/$OutName.json" --publish=framework
+
+        # The homepage section is a SECOND consumer of this same dataset and it
+        # was the one that drifted: the framework docs were republished and the
+        # product page kept a chart drawn from the previous run, so two pages
+        # describing one release disagreed about the same number. Nothing in
+        # either repository compares them, which is why it survived.
+        #
+        # Regenerated only when a homepage checkout is beside this repository --
+        # a standalone checkout still publishes the docs. A failure here is an
+        # error, not a warning: the figures the docs now state have been written,
+        # and leaving the product page on the previous run is exactly the state
+        # this call exists to prevent.
+        if (Test-Path (Join-Path $Root '../sailantis-homepage')) {
+            php scripts/homepage-report.php
+            if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'homepage-report.php failed' }
+        }
+        else {
+            Write-Host ('    (no ../sailantis-homepage checkout beside this repository: ' +
+                'the product page was NOT regenerated)') -ForegroundColor Yellow
+        }
     }
     Pop-Location
     Write-Host '==> fetched + report regenerated.' -ForegroundColor Green
@@ -930,6 +950,14 @@ function Get-ViewEngineResults {
 
     Write-Host "==> fetched + rendered. Dataset: benchmarks/view-engine/$name" -ForegroundColor Green
     Write-Host '    Publish with: php scripts/view-engine-report.php --dataset=... --publish=clarity-docs,framework' -ForegroundColor Yellow
+    # The product page is a SECOND consumer of this dataset, and publishing the
+    # docs without it is how the two pages came to describe one release with two
+    # different numbers. Named here so the pair is not forgotten, and named with
+    # the dataset rather than left to the script's own default: a bare run picks
+    # the newest full-budget file, which is the JIT-off arm when one exists.
+    if (Test-Path (Join-Path $Root '../sailantis-homepage')) {
+        Write-Host "    then the homepage: php scripts/clarity-homepage-report.php --dataset=`"benchmarks/view-engine/$name`"" -ForegroundColor Yellow
+    }
 }
 
 if ($Run -and $ViewEngine) { Sync-Source; Invoke-ViewEngineRun; exit 0 }

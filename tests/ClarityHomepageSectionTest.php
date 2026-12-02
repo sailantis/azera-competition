@@ -386,12 +386,19 @@ final class ClarityHomepageSectionTest extends TestCase
     }
 
     /**
-     * The default dataset must be a FULL run.
+     * The default dataset must be a FULL run, and must be the JIT-ON headline.
      *
-     * The harness writes `-local-` smoke datasets next to the real ones, with a
-     * budget two orders of magnitude smaller. Picking one by mtime alone would
-     * publish a 300x run under a footnote claiming 10,000x, so the selector
-     * excludes them by name.
+     * Two kinds of file sit beside the real ones and both are real measurements:
+     *
+     *  - `-local-` smoke datasets, whose budget is two orders of magnitude
+     *    smaller, so picking one by mtime would publish a 300x run under a
+     *    footnote claiming 10,000x.
+     *  - `-nojit` A/B arms. These are full-budget and valid, and they are always
+     *    NEWER than the headline they were measured against, so an mtime sort
+     *    silently republishes the page on the slower arm. The charts name the PHP
+     *    build but not the JIT setting, so nothing on the page would reveal it --
+     *    which is why the selector refuses them by name rather than relying on a
+     *    reader to notice.
      */
     public function testTheDefaultDatasetSkipsLocalSmokeRuns(): void
     {
@@ -401,5 +408,6 @@ final class ClarityHomepageSectionTest extends TestCase
         }
 
         self::assertStringNotContainsString('-local-', basename($chosen));
+        self::assertStringNotContainsString('-nojit', basename($chosen));
     }
 }
