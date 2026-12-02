@@ -447,6 +447,30 @@ function homepageEscape(string $text): string
 }
 
 /**
+ * The `?v=` stamp that makes a chart URL unique per version of its content.
+ *
+ * Necessary because these SVGs are served by RoadRunner's `static` middleware
+ * straight from `public/`, so the framework's asset route — and any
+ * `Cache-Control` it sets — is never reached. The browser is therefore free to
+ * reuse a copy it already has, and after a re-run it did: the homepage kept
+ * showing the previous results.
+ *
+ * A CONTENT HASH, not a release number and not a timestamp. A timestamp changes
+ * on every render even when nothing moved, which discards a cache that was still
+ * correct and makes the generated partial non-deterministic; a release number
+ * has to be supplied by hand and will be forgotten. The hash moves exactly when
+ * the bytes move, so a re-measure that changes a figure busts the cache and a
+ * re-render that does not leaves it alone.
+ *
+ * The query string is ignored by the static handler, so the same file is served
+ * under a new URL.
+ */
+function homepageChartVersion(string $svg): string
+{
+    return substr(hash('sha256', $svg), 0, 10);
+}
+
+/**
  * The alternative text of one chart, rebuilt from the facts it was drawn from.
  *
  * Generated rather than typed, and for a sharper reason than the prose: the alt
@@ -583,7 +607,7 @@ function homepageSection(
             $tiles[] = sprintf(
                 "      <div class=\"col-12 bench-tile\">\n"
                 . "        <p class=\"bench-tile-title\">%s <span class=\"bench-tile-mode\">%s</span></p>\n"
-                . "        <img src=\"%s/%s\"\n"
+                . "        <img src=\"%s/%s?v=%s\"\n"
                 . "          class=\"img-fluid w-100\"\n"
                 . "          alt=\"%s\"/>\n"
                 . "        <p class=\"bench-tile-note\">%s</p>\n"
@@ -592,6 +616,7 @@ function homepageSection(
                 homepageEscape($model['label']),
                 homepageEscape($chartPrefix),
                 homepageEscape($file),
+                homepageEscape(homepageChartVersion($svg)),
                 homepageEscape($alt),
                 homepageEscape($model['tag'])
             );

@@ -322,7 +322,9 @@ final class HomepageSectionTest extends TestCase
         $written = [];
         $section = \homepageSection($this->store(), \homepageCompetitions(), '/x', $written);
 
-        preg_match_all('/src="\/x\/([^"]+)"/', $section, $m);
+        // The URL now carries `?v=<content hash>`; the file actually written is the
+        // path before the query, so the comparison is on the FILENAME not the URL.
+        preg_match_all('/src="\/x\/([^"?]+)(?:\?v=[0-9a-f]+)?"/', $section, $m);
         self::assertNotEmpty($m[1]);
 
         $referenced = array_values(array_unique($m[1]));

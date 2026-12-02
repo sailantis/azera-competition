@@ -375,6 +375,28 @@ cause.
 
 ## Fairness caveats
 
+- **Spiral pays a runtime boot that Symfony does not pay at all, and it is most of Spiral's row.**
+  Measured 2026-12-02 on the bench VM, inside the FPM pool, over 200 steady-state requests:
+  Spiral's entry script spends **4.78 ms** (p50) booting the kernel before it dispatches anything,
+  against **0.91 ms** for Symfony's — on the same PHP 8.5, the same opcache/JIT settings, the same
+  machine, and a byte-identical pool config. `GET /echo` follows: **7.26 ms** (Spiral) against
+  **1.97 ms** (Symfony). Dispatch itself is comparable once booted — a warm in-process
+  `Http::handle()` costs 0.40 ms on Spiral — so the difference is boot, not routing.
+  The cause is a design difference, not a defect in either app: **Symfony loads a container that was
+  dumped at build time; Spiral builds its container and its 15 bootloaders at runtime on every
+  request.** Spiral's ORM+render work is actually the *cheapest* of the seven
+  (`/items − /echo` = 0.85 ms, against 0.87 for Azera and 1.62 for Laravel), which is what makes the
+  boot visible as the whole story in its row.
+  Several plausible causes were measured and ruled out, and are recorded here so the next reader does
+  not re-derive them: **file count** (Symfony includes 968 files to Spiral's 605 and is still 5×
+  faster); the **100 filler routes** (~1.0 ms, and every app registers them for route-table parity);
+  the **tokenizer read cache** (working correctly — 51.8 ms without it, 12.0 ms with — and removing its
+  bootloader from the real kernel changed boot by −0.3 ms, i.e. noise); the **slugify/uri-handler/
+  lazy-pipeline singletons** (all correctly shared, as the app's own `AppRoutesBootloader` docblock
+  claims); and the **pool config** (identical to Azera's).
+  No harness change was made for this. The honest options are to publish the number as measured, or
+  to give Spiral a compiled-container deployment step — which would change *how Spiral is deployed*
+  rather than fix a measurement, and would need its own A/B to stay comparable.
 - **Idiomatic usage** — each framework uses its own ORM and template engine (not raw PDO / plain PHP), so results reflect real-world usage. Switching all to raw PDO would reduce this to the routing+template case already covered by the `benchmarks/view-engine/` harness in this repository.
 - **`locale` and `platform` are resolved by one shared parser in all seven.** Every layout
   footer prints both, and the apps used to disagree three ways: Azera parsed `Accept-Language`

@@ -37,6 +37,33 @@ use Spiral\Validator\Bootloader\ValidatorBootloader;
 
 final class Kernel extends \Spiral\Framework\Kernel
 {
+    /**
+     * WHY THIS KERNEL IS EXPENSIVE PER REQUEST, AND WHY THAT IS LEFT ALONE.
+     *
+     * Every (server, app) block is timed as its own FPM process, and this kernel
+     * is built from scratch in each one. Measured 2026-12-02 on the bench VM,
+     * inside the pool, over 200 steady-state requests: the entry script spends
+     * 4.78 ms (p50) here before it dispatches anything, and `GET /echo` follows
+     * at 7.26 ms. Symfony, on the same PHP/opcache/JIT/machine/pool, boots in
+     * 0.91 ms and answers in 1.97 ms.
+     *
+     * The difference is a deployment model, not a bug: Symfony loads a container
+     * dumped at build time, while this kernel builds the container and the 15
+     * bootloaders below at runtime. Dispatch is NOT the problem - a warm
+     * in-process `Http::handle()` costs 0.40 ms - and neither is the ORM:
+     * `/items - /echo` is 0.85 ms, the cheapest of the seven entrants.
+     *
+     * Ruled out by measurement, so nobody re-derives them: file count (Symfony
+     * includes more files and is 5x faster), the 100 filler routes (~1.0 ms, and
+     * every app has them for route-table parity), the tokenizer read cache
+     * (working: 51.8 ms without, 12.0 ms with), and the slugify/uri-handler/
+     * lazy-pipeline singletons in AppRoutesBootloader (correctly shared).
+     *
+     * A compiled-container path would make this number smaller and is the obvious
+     * next step, but it changes how Spiral is DEPLOYED rather than correcting a
+     * measurement, so it belongs in its own experiment. See the "Fairness
+     * caveats" section of the README, which publishes this as measured.
+     */
     protected const SYSTEM = [
         CoreBootloader::class,
         TokenizerBootloader::class,

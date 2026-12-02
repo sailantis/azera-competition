@@ -178,6 +178,31 @@ function chChartFile(string $page, string $kind): string
     return sprintf(chChartMeta()[$kind]['file'], $page);
 }
 
+/**
+ * The query string that makes a chart URL unique per VERSION of its content.
+ *
+ * Necessary because these SVGs are served by RoadRunner's `static` middleware
+ * straight from `public/` — the PHP asset route, and any `Cache-Control` it sets,
+ * is never reached. So the browser is free to reuse a previously fetched copy,
+ * and after a re-run it did: the homepage kept showing the previous results.
+ *
+ * A content hash rather than a release number or a timestamp, for two reasons:
+ *  - a TIMESTAMP changes on every render even when nothing moved, which throws
+ *    away a cache that was still correct and makes the generated partial
+ *    non-deterministic (the report's own rule: two renders of one dataset are
+ *    byte-identical);
+ *  - a RELEASE number has to be supplied and will be forgotten.
+ * The hash moves exactly when the bytes move, so a re-run that changes a figure
+ * busts the cache and a re-run that does not leaves it alone.
+ *
+ * Safe as a cache-buster: the query is ignored by the static handler, so the
+ * same file is served under a new URL.
+ */
+function chChartVersion(string $svg): string
+{
+    return substr(hash('sha256', $svg), 0, 10);
+}
+
 /** The chart kinds in reading order. */
 function chChartOrder(): array
 {
@@ -498,7 +523,7 @@ function chSection(array $env, array $rowsByPage, string $chartUrl, array $chart
             $tiles[] = sprintf(
                 "            <div class=\"col-12 bench-tile\">\n"
                 . "              <p class=\"bench-tile-title\">%s <span class=\"bench-tile-mode\">%s</span></p>\n"
-                . "              <img src=\"%s/%s\"\n"
+                . "              <img src=\"%s/%s?v=%s\"\n"
                 . "                class=\"img-fluid w-100\"\n"
                 . "                alt=\"%s\"/>\n"
                 . "              <p class=\"bench-tile-note\">%s</p>\n"
@@ -507,6 +532,7 @@ function chSection(array $env, array $rowsByPage, string $chartUrl, array $chart
                 chEscape($chartMeta['mode']),
                 chEscape(rtrim($chartUrl, '/')),
                 chEscape(chChartFile($page, $kind)),
+                chEscape(chChartVersion($byKind[$kind])),
                 chEscape($alt),
                 chEscape($chartMeta['note'])
             );

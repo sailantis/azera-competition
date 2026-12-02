@@ -350,6 +350,42 @@ final class ClarityHomepageSectionTest extends TestCase
     }
 
     /**
+     * A chart URL carries a content stamp, because the browser will otherwise
+     * keep serving the previous run's figure.
+     *
+     * These SVGs are served by RoadRunner's `static` middleware straight from
+     * `public/`, so the PHP asset route never runs and the browser is free to
+     * reuse what it has. That is exactly what happened: after a re-measure the
+     * homepage still showed the old chart. The stamp must be a CONTENT hash —
+     * a timestamp would churn a correct cache on every render and make the
+     * generated partial non-deterministic.
+     */
+    public function testEveryChartUrlIsStampedWithItsContentVersion(): void
+    {
+        $section = $this->section();
+
+        preg_match_all('/src="([^"]+)"/', $section, $m);
+        self::assertNotEmpty($m[1], 'no charts found in the section');
+        foreach ($m[1] as $src) {
+            self::assertMatchesRegularExpression(
+                '/\/homepage-[a-z-]+\.svg\?v=[0-9a-f]{10}$/',
+                $src,
+                "chart URL is not cache-busted: {$src}"
+            );
+        }
+    }
+
+    public function testTheStampChangesWhenTheChartChangesAndNotOtherwise(): void
+    {
+        self::assertSame(chChartVersion('<svg>A</svg>'), chChartVersion('<svg>A</svg>'));
+        self::assertNotSame(chChartVersion('<svg>A</svg>'), chChartVersion('<svg>B</svg>'));
+
+        // The stamp describes the BYTES, not the path, so it is a fixed-width hex
+        // digest and carries nothing that would change on a re-render.
+        self::assertMatchesRegularExpression('/^[0-9a-f]{10}$/', chChartVersion('<svg>A</svg>'));
+    }
+
+    /**
      * The default dataset must be a FULL run.
      *
      * The harness writes `-local-` smoke datasets next to the real ones, with a
