@@ -28,7 +28,7 @@ use Psr\SimpleCache\CacheInterface;
 class Bootstrap
 {
     /**
-     * Wiring memo — static so it survives the fresh AppContext a
+     * Wiring memo â€” static so it survives the fresh AppContext a
      * worker-mode re-bootstrap would otherwise create. The route table is
      * static data (like CI4's RouteCollection service): re-registering
      * ~120 routes on every warm recycle cost ~0.38 ms of pure rebuild.
@@ -40,7 +40,7 @@ class Bootstrap
     private static array $wired = [];
 
     /**
-     * Forget the wiring memo — the next boot() rebuilds everything (fresh
+     * Forget the wiring memo â€” the next boot() rebuilds everything (fresh
      * AppContext, route table, services). verify.php/tests call this to get
      * true cold isolation; the benchmark's cold mode runs each app in its
      * own child process, where the memo is empty anyway.
@@ -59,7 +59,7 @@ class Bootstrap
             // Worker-mode re-bootstrap: the singleton AppContext already
             // carries the fully wired route table, dispatcher and services.
             // Request-scoped state was reset by clearRequestScope() after
-            // the previous request (the RequestScoped contract) — nothing
+            // the previous request (the RequestScoped contract) â€” nothing
             // to rebuild here beyond handing back the same context.
             AppContext::setInstance($ctx);
             return $ctx;
@@ -132,7 +132,7 @@ class Bootstrap
                 // REQUIRED HERE, not assumed. The functions live in a plain
                 // (namespace-less) file that the FPM entry script happens to require,
                 // so before this guard the boot only worked when it was reached
-                // THROUGH that script — the in-process harness and any other transport
+                // THROUGH that script â€” the in-process harness and any other transport
                 // died with "Call to undefined function
                 // App\Azera\benchViewGlobalsFromGlobals()". `require_once` keeps the
                 // entry script's own require harmless.
@@ -176,7 +176,7 @@ class Bootstrap
                 // Every route below renders a template that extends
                 // `layouts/app.clarity.html`, so every one of them reads `locale` /
                 // `platform` and belongs in the `web` group. `/echo` above is the one
-                // route in this group that renders nothing — keep it outside.
+                // route in this group that renders nothing â€” keep it outside.
                 $r->middleware('web', function () use ($r) {
                     // ORM endpoints (model hydration)
                     // GET /items with the identity map removed and nothing else changed:
@@ -190,7 +190,7 @@ class Bootstrap
                     $r->get('/items/{id:int}', '::showAction');
 
                     // New ORM stack endpoints (Model facade over the EM pipeline)
-                    // Deactivated (2026-09-05) — the listOrmAction/showOrmAction/
+                    // Deactivated (2026-09-05) â€” the listOrmAction/showOrmAction/
                     // createOrmAction actions stay in BenchController for the next
                     // comparison run; re-enable these three routes to bring the
                     // /items-orm paths back.
@@ -207,7 +207,7 @@ class Bootstrap
 
             // --- Fill routes ---
             // 100 dummy routes to simulate a real project's route table.
-            // We never dispatch these — they exist only so the router has a
+            // We never dispatch these â€” they exist only so the router has a
             // realistic number of entries to search through on every match.
             // Mix of static, parametric, grouped, and multi-method routes.
             //
@@ -228,7 +228,7 @@ class Bootstrap
         // (`View::share()` in `AppServiceProvider::boot()`), and this app briefly
         // copied it. That only works for a CONSTANT: at boot no request exists, so
         // `AppContext::request()` resolves the container's empty default and every
-        // footer on the resident arms read `en_US` no matter what the client sent —
+        // footer on the resident arms read `en_US` no matter what the client sent â€”
         // while the FPM arm, whose entry script re-runs per request, resolved the real
         // header. Two arms, two answers, from the same app. Resolving per request puts
         // them back on one path, because `Kernel::handle()` publishes the live request
@@ -236,7 +236,7 @@ class Bootstrap
         //
         // WHY NOT GLOBAL. Every JSON route (`/echo`, every `/api` endpoint, every
         // feature demo) returns without rendering, so a global group would charge
-        // header parsing to rows that never read the result — the same fault that got
+        // header parsing to rows that never read the result â€” the same fault that got
         // `SecurityHeadersMiddleware` deleted.
         //
         // WHY NOT JUST THE THREE ORIGINAL ROUTES. `/items-fast`, `/items-qb`,
@@ -262,7 +262,30 @@ class Bootstrap
 
 
         // --- Enterprise Infrastructure (PSR-3/14/16 + AOP) ---
-        self::registerEnterpriseServices($ctx);
+        //
+        // Split into CONTEXT GROUPS rather than one eager block. The benchmark's own
+        // `/echo` comment calls that route "the framework floor", and it is: it reads
+        // nothing but a constant. Charging it for the AOP interceptor registry, the
+        // proxy cache directory probe and the cache/queue wiring was 21 us of a 46 us
+        // boot â€” measured on the bench VM, decomposed as 15 us in
+        // registerInterceptors() (6 of which was merely autoloading AopRuntime) and
+        // 5 us of is_dir/fileperms.
+        //
+        // So: the services every route may touch stay in the baseline, and the rest
+        // becomes a named group a route has to ask for. `/echo` asks for nothing.
+        self::registerCoreServices($ctx);
+
+        // Context groups: the wiring a route has to ASK for. Registered once on the
+        // dispatcher â€” which is the only object that runs them, because it is the only
+        // object that runs after `match()` â€” and required per route with
+        // `$router->context(...)` further down. The router records only the NAME on
+        // each route, as data, so it survives the route cache.
+        $dispatcher->defineContextGroup('aop', static function (AppContext $ctx): void {
+            self::activateAop($ctx);
+        });
+        $dispatcher->defineContextGroup('logging', static function (AppContext $ctx): void {
+            self::activateLogging($ctx);
+        });
 
         // --- FeatureService (autowired so AOP proxy is generated) ---
         // Registered as a class string (no factory) so AppContext::build()
@@ -308,23 +331,42 @@ class Bootstrap
                     $r->get('/features', '::indexAction');
                 });
 
-                $r->get('/features/aop-tx', '::aopAction');
-                // Second real AOP mode: the explicit Pipeline. Raced only by the
-                // entrants that actually ship an interceptor abstraction
-                // (BenchmarkConfig::adapterFeatures()).
-                $r->get('/features/aop-tx-explicit', '::aopExplicitAction');
-                $r->get('/features/aop-tx-direct', '::aopDirectAction');
-                $r->get('/features/aop-cache', '::aopCacheAction');
-                $r->get('/features/aop-cache-direct', '::aopCacheDirectAction');
-                $r->get('/features/log', '::logAction');
-                $r->get('/features/db-events', '::dbEventsAction');
+                // --- context('aop') ---
+                // Every route whose handler reaches a proxied FeatureService. The
+                // activator wires the proxy cache directory and the interceptor
+                // registry; without it the proxy is never built and the #[Transactional]
+                // / #[Cache] methods run raw, so this is a correctness requirement
+                // before it is an optimisation.
+                //
+                // `/features/aop-tx-explicit` is in here too even though it builds its
+                // own Pipeline: the pipeline needs the SAME interceptor instances, and
+                // `AopRuntime::$plans` is keyed by the factory namespace that the cache
+                // directory determines.
+                $r->context('aop', function () use ($r) {
+                    $r->get('/features/aop-tx', '::aopAction');
+                    $r->get('/features/aop-tx-explicit', '::aopExplicitAction');
+                    $r->get('/features/aop-tx-direct', '::aopDirectAction');
+                    $r->get('/features/aop-cache', '::aopCacheAction');
+                    $r->get('/features/aop-cache-direct', '::aopCacheDirectAction');
+                    // Reads the cache and writes through MemoryLogger.
+                    $r->context('logging', function () use ($r) {
+                        $r->get('/features/log', '::logAction');
+                    });
+                });
+
+                // Db events: the listener graph comes from the baseline dispatcher,
+                // but the route reads the event log and reports the logger's records.
+                $r->context('logging', function () use ($r) {
+                    $r->get('/features/db-events', '::dbEventsAction');
+                });
+
                 $r->get('/features/validation', '::validationAction');
                 $r->get('/features/config', '::configAction');
                 $r->get('/features/events', '::eventsAction');
                 $r->get('/features/rate-limit', '::rateLimitAction');
 
                 // The lifecycle row: one route, one hook group. Applying the hook here
-                // rather than globally is deliberate — no other entrant runs a
+                // rather than globally is deliberate â€” no other entrant runs a
                 // middleware stack on the benchmark rows (see the `web` group's
                 // comment), so a global hook would charge this row's cost to every
                 // other one.
@@ -332,7 +374,7 @@ class Bootstrap
                     $r->get('/features/lifecycle-hooks', '::lifecycleHooksAction');
                 });
 
-                // CSRF demo needs a real session — apply the 'session' group
+                // CSRF demo needs a real session â€” apply the 'session' group
                 // only to these routes.
                 $r->middleware('session', function () use ($r) {
                     $r->get('/features/security', '::securityAction');
@@ -372,33 +414,32 @@ class Bootstrap
     }
 
     /**
-     * Register enterprise infrastructure services (PSR-3 Logger, PSR-14
-     * Event Dispatcher, PSR-16 Cache, Queue) and AOP interceptors.
+     * Services that any route may resolve, registered on every boot.
      *
-     * This wires the new framework subsystems into the benchmark app so
-     * we can validate them on a real Azera app without touching the
-     * production sailantis-homepage.
+     * Deliberately small. Everything here is either a lazy factory (so it costs one
+     * array write and no construction) or something a request that never mentions it
+     * still cannot avoid: the PSR-14 dispatcher, because the database pipeline
+     * resolves it, and the demo services, because their class names are referenced
+     * by controller signatures that the container autowires.
+     *
+     * What is NOT here is the AOP interceptor registry and the logging stack. Both
+     * moved into context groups (see activateAop() / activateLogging()), which is
+     * what makes `GET /echo` cost 21 us less on the bench VM.
      */
-    private static function registerEnterpriseServices(AppContext $ctx): void
+    private static function registerCoreServices(AppContext $ctx): void
     {
-        // --- PSR-3 Logger ---
-        // Register a single in-memory logger instance under BOTH its
-        // concrete class and the PSR-3 interface, so the feature service
-        // (which resolves LoggerInterface through AppContext::logger()) and
-        // the controller (which injects MemoryLogger) share the same object.
-        // Swap to Monolog for real logs.
-        $memoryLogger = new \App\Azera\Services\MemoryLogger();
-        $ctx->set(\App\Azera\Services\MemoryLogger::class, $memoryLogger);
-        $ctx->set(LoggerInterface::class, $memoryLogger);
-
         // --- PSR-14 Event Dispatcher ---
-        $ctx->set(EventDispatcherInterface::class, function () {
+        //
+        // LAZY. Kept in the baseline rather than a context group because the
+        // database pipeline resolves it for query/transaction events on any route
+        // that touches SQL â€” including routes that ask for no group at all.
+        $ctx->setLazy(EventDispatcherInterface::class, function () {
             $dispatcher = new EventDispatcher();
             $dispatcher->listen(
                 \App\Azera\Events\ItemCreated::class,
                 \App\Azera\Events\Listener\ItemCreatedListener::class,
             );
-            // Db event listeners — one handler per concrete event class.
+            // Db event listeners â€” one handler per concrete event class.
             // EventDispatcher also resolves listeners for parent classes
             // and interfaces, so each registration covers its subtype.
             $dispatcher->listen(
@@ -421,18 +462,48 @@ class Bootstrap
         });
 
         // --- PSR-16 Cache ---
-        $ctx->set(CacheInterface::class, fn() => new ArrayCache());
+        // Registered LAZILY even in the baseline: one array write, no construction.
+        // It stays in the baseline rather than the `aop` group because
+        // /features/aop-cache-direct reads it without going through a proxy, and a
+        // route-scoped group would then have to be declared on two conceptually
+        // different kinds of route.
+        $ctx->setLazy(CacheInterface::class, fn() => new ArrayCache());
 
         // --- Queue ---
-        $ctx->set(QueueInterface::class, fn() => new SyncQueue());
+        $ctx->setLazy(QueueInterface::class, fn() => new SyncQueue());
 
         // --- Demo services (autowired) ---
-        $ctx->set(\App\Azera\Services\DbEventLog::class);
-        $ctx->set(\App\Azera\Services\OrmDemoService::class);
+        $ctx->setLazy(\App\Azera\Services\DbEventLog::class, static fn(): object => new \App\Azera\Services\DbEventLog());
+        $ctx->setLazy(\App\Azera\Services\OrmDemoService::class, static fn(): object => new \App\Azera\Services\OrmDemoService());
+    }
 
-        // --- AOP Interceptors ---
-        // Enable proxy generation for #[Advised] classes.
-        //
+    /**
+     * The `logging` context group: one in-memory PSR-3 logger.
+     *
+     * Runs only for routes that declare `context('logging', ...)`. The logger is the
+     * one object in this app that is actually CONSTRUCTED at boot (~15 us measured on
+     * the bench VM), so registering its factory on a route that never logs is pure
+     * cost. The memoised factory still hands both ids the same instance.
+     */
+    private static function activateLogging(AppContext $ctx): void
+    {
+        $memoryLogger = static function (): \Psr\Log\LoggerInterface {
+            static $logger = null;
+
+            return $logger ??= new \App\Azera\Services\MemoryLogger();
+        };
+        $ctx->setLazy(\App\Azera\Services\MemoryLogger::class, $memoryLogger);
+        $ctx->setLazy(LoggerInterface::class, $memoryLogger);
+    }
+
+    /**
+     * The `aop` context group: proxy cache directory and interceptor registry.
+     *
+     * Runs only for routes that declare `context('aop', ...)`, which is what removes
+     * 21 us from every other route's boot on the bench VM.
+     */
+    private static function activateAop(AppContext $ctx): void
+    {
         // AOP cache dir for file-based proxy generation.
         //
         // Same rule as the route cache above, and for the same reason:
@@ -470,15 +541,17 @@ class Bootstrap
         // construction (proxy build), not at boot. The eager versions pulled
         // ArrayCache + DatabaseManager + all interceptor classes into the
         // cold-boot path; AOP requests resolve them on first use instead.
-        $ctx->registerInterceptor(
-            Transactional::class,
-            fn() => new TransactionalInterceptor($ctx->dbManager()),
-        );
-        $ctx->registerInterceptor(
-            CacheAdvice::class,
-            fn() => new CacheInterceptor($ctx->cache()),
-        );
+        //
+        // Registered in ONE call. Each `registerInterceptor()` has to evict
+        // resolved advised services, clear the advice memo and drop the proxy
+        // factory; doing that per interceptor repeats the scan for a map that is
+        // still empty, so the batch does the same work once.
+        $ctx->registerInterceptors([
+            Transactional::class => fn() => new TransactionalInterceptor($ctx->dbManager()),
+            CacheAdvice::class   => fn() => new CacheInterceptor($ctx->cache()),
+        ]);
     }
+
 
     /**
      * Register N dummy routes that simulate a larger application.

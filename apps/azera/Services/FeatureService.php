@@ -3,8 +3,8 @@
  * Feature demo service — exercises AOP #[Transactional] and #[Cache].
  *
  * This service is autowired (registered as a class string, not a factory)
- * so AppContext::build() generates an AOP proxy.  The #[Advised] attribute
- * on the class marks it for proxy generation; individual methods carry
+ * so AppContext::build() generates an AOP proxy.  Implementing Advised
+ * marks it for proxy generation; individual methods carry
  * #[Transactional] or #[Cache] to activate interception.
  */
 
@@ -16,8 +16,7 @@ use Azera\Aop\Transactional;
 use Azera\AppContext;
 use Azera\Db\Query;
 
-#[Advised]
-class FeatureService
+class FeatureService implements Advised
 {
     /** Fixed row used by every feature-demo write — the row count stays stable across benchmark runs. */
     public const FEATURE_SENTINEL_ID = 888800;
