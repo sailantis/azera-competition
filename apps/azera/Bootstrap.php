@@ -28,7 +28,7 @@ use Psr\SimpleCache\CacheInterface;
 class Bootstrap
 {
     /**
-     * Wiring memo â€” static so it survives the fresh AppContext a
+     * Wiring memo — static so it survives the fresh AppContext a
      * worker-mode re-bootstrap would otherwise create. The route table is
      * static data (like CI4's RouteCollection service): re-registering
      * ~120 routes on every warm recycle cost ~0.38 ms of pure rebuild.
@@ -40,7 +40,7 @@ class Bootstrap
     private static array $wired = [];
 
     /**
-     * Forget the wiring memo â€” the next boot() rebuilds everything (fresh
+     * Forget the wiring memo — the next boot() rebuilds everything (fresh
      * AppContext, route table, services). verify.php/tests call this to get
      * true cold isolation; the benchmark's cold mode runs each app in its
      * own child process, where the memo is empty anyway.
@@ -59,7 +59,7 @@ class Bootstrap
             // Worker-mode re-bootstrap: the singleton AppContext already
             // carries the fully wired route table, dispatcher and services.
             // Request-scoped state was reset by clearRequestScope() after
-            // the previous request (the RequestScoped contract) â€” nothing
+            // the previous request (the RequestScoped contract) — nothing
             // to rebuild here beyond handing back the same context.
             AppContext::setInstance($ctx);
             return $ctx;
@@ -132,7 +132,7 @@ class Bootstrap
                 // REQUIRED HERE, not assumed. The functions live in a plain
                 // (namespace-less) file that the FPM entry script happens to require,
                 // so before this guard the boot only worked when it was reached
-                // THROUGH that script â€” the in-process harness and any other transport
+                // THROUGH that script — the in-process harness and any other transport
                 // died with "Call to undefined function
                 // App\Azera\benchViewGlobalsFromGlobals()". `require_once` keeps the
                 // entry script's own require harmless.
@@ -176,7 +176,7 @@ class Bootstrap
                 // Every route below renders a template that extends
                 // `layouts/app.clarity.html`, so every one of them reads `locale` /
                 // `platform` and belongs in the `web` group. `/echo` above is the one
-                // route in this group that renders nothing â€” keep it outside.
+                // route in this group that renders nothing — keep it outside.
                 $r->middleware('web', function () use ($r) {
                     // ORM endpoints (model hydration)
                     // GET /items with the identity map removed and nothing else changed:
@@ -190,7 +190,7 @@ class Bootstrap
                     $r->get('/items/{id:int}', '::showAction');
 
                     // New ORM stack endpoints (Model facade over the EM pipeline)
-                    // Deactivated (2026-09-05) â€” the listOrmAction/showOrmAction/
+                    // Deactivated (2026-09-05) — the listOrmAction/showOrmAction/
                     // createOrmAction actions stay in BenchController for the next
                     // comparison run; re-enable these three routes to bring the
                     // /items-orm paths back.
@@ -207,14 +207,14 @@ class Bootstrap
 
             // --- Fill routes ---
             // 100 dummy routes to simulate a real project's route table.
-            // We never dispatch these â€” they exist only so the router has a
+            // We never dispatch these — they exist only so the router has a
             // realistic number of entries to search through on every match.
             // Mix of static, parametric, grouped, and multi-method routes.
             //
             // Inside this unit rather than beside it: every route has to live in a
             // cached() block or the first read refuses the registration outright, and a
             // route outside one would silently fall out of the compiled table.
-            self::registerFillerRoutes($router, 100);
+            self::registerFillerRoutes($router);
         });
 
         // --- Dispatcher + Route-Scoped Middleware ---
@@ -228,7 +228,7 @@ class Bootstrap
         // (`View::share()` in `AppServiceProvider::boot()`), and this app briefly
         // copied it. That only works for a CONSTANT: at boot no request exists, so
         // `AppContext::request()` resolves the container's empty default and every
-        // footer on the resident arms read `en_US` no matter what the client sent â€”
+        // footer on the resident arms read `en_US` no matter what the client sent —
         // while the FPM arm, whose entry script re-runs per request, resolved the real
         // header. Two arms, two answers, from the same app. Resolving per request puts
         // them back on one path, because `Kernel::handle()` publishes the live request
@@ -236,7 +236,7 @@ class Bootstrap
         //
         // WHY NOT GLOBAL. Every JSON route (`/echo`, every `/api` endpoint, every
         // feature demo) returns without rendering, so a global group would charge
-        // header parsing to rows that never read the result â€” the same fault that got
+        // header parsing to rows that never read the result — the same fault that got
         // `SecurityHeadersMiddleware` deleted.
         //
         // WHY NOT JUST THE THREE ORIGINAL ROUTES. `/items-fast`, `/items-qb`,
@@ -267,7 +267,7 @@ class Bootstrap
         // `/echo` comment calls that route "the framework floor", and it is: it reads
         // nothing but a constant. Charging it for the AOP interceptor registry, the
         // proxy cache directory probe and the cache/queue wiring was 21 us of a 46 us
-        // boot â€” measured on the bench VM, decomposed as 15 us in
+        // boot — measured on the bench VM, decomposed as 15 us in
         // registerInterceptors() (6 of which was merely autoloading AopRuntime) and
         // 5 us of is_dir/fileperms.
         //
@@ -276,8 +276,8 @@ class Bootstrap
         self::registerCoreServices($ctx);
 
         // Context groups: the wiring a route has to ASK for. Registered once on the
-        // dispatcher â€” which is the only object that runs them, because it is the only
-        // object that runs after `match()` â€” and required per route with
+        // dispatcher — which is the only object that runs them, because it is the only
+        // object that runs after `match()` — and required per route with
         // `$router->context(...)` further down. The router records only the NAME on
         // each route, as data, so it survives the route cache.
         $dispatcher->defineContextGroup('aop', static function (AppContext $ctx): void {
@@ -366,7 +366,7 @@ class Bootstrap
                 $r->get('/features/rate-limit', '::rateLimitAction');
 
                 // The lifecycle row: one route, one hook group. Applying the hook here
-                // rather than globally is deliberate â€” no other entrant runs a
+                // rather than globally is deliberate — no other entrant runs a
                 // middleware stack on the benchmark rows (see the `web` group's
                 // comment), so a global hook would charge this row's cost to every
                 // other one.
@@ -374,7 +374,7 @@ class Bootstrap
                     $r->get('/features/lifecycle-hooks', '::lifecycleHooksAction');
                 });
 
-                // CSRF demo needs a real session â€” apply the 'session' group
+                // CSRF demo needs a real session — apply the 'session' group
                 // only to these routes.
                 $r->middleware('session', function () use ($r) {
                     $r->get('/features/security', '::securityAction');
@@ -432,14 +432,14 @@ class Bootstrap
         //
         // LAZY. Kept in the baseline rather than a context group because the
         // database pipeline resolves it for query/transaction events on any route
-        // that touches SQL â€” including routes that ask for no group at all.
+        // that touches SQL — including routes that ask for no group at all.
         $ctx->setLazy(EventDispatcherInterface::class, function () {
             $dispatcher = new EventDispatcher();
             $dispatcher->listen(
                 \App\Azera\Events\ItemCreated::class,
                 \App\Azera\Events\Listener\ItemCreatedListener::class,
             );
-            // Db event listeners â€” one handler per concrete event class.
+            // Db event listeners — one handler per concrete event class.
             // EventDispatcher also resolves listeners for parent classes
             // and interfaces, so each registration covers its subtype.
             $dispatcher->listen(
@@ -552,78 +552,38 @@ class Bootstrap
         ]);
     }
 
-
     /**
-     * Register N dummy routes that simulate a larger application.
+     * Register the filler routes so the table is the size of a real application.
      *
-     * The routes are deliberately varied:
-     *   - Static routes (/about, /contact, /api/v1/users, ...)
-     *   - Parametric routes (/users/{id}, /blog/{slug}, /api/v1/users/{id}/posts/{postId}, ...)
-     *   - Grouped routes (prefix + namespace + controller)
-     *   - Multi-method routes (GET + POST on the same path)
+     * The mix itself lives in `bench-filler-routes.php` at the repo root, shared with
+     * the six other apps. That file carries the full reasoning; the short version is
+     * that this used to be Azera-only, cycling pools of sections and slugs modulo
+     * their own length, which registered every /blog/<slug> path twice and stopped at
+     * 83 registrations for a request of 100. Meanwhile the other six apps declared
+     * 100 pure statics, so Azera was the only entrant asked to match a wildcard or a
+     * nested typed param at all.
      *
-     * All handlers point to BenchController::indexAction so no extra
-     * controller classes are needed; we never actually dispatch them.
+     * Handlers are never dispatched.
      */
-    private static function registerFillerRoutes(\Azera\Core\Router $router, int $count): void
+    private static function registerFillerRoutes(\Azera\Core\Router $router): void
     {
-        $controllers = ['User', 'Post', 'Comment', 'Category', 'Tag', 'Order', 'Product', 'Page', 'Setting', 'Search'];
-        $actions     = ['index', 'show', 'create', 'update', 'delete', 'edit', 'list', 'search'];
-        $sections    = ['admin', 'api', 'api/v1', 'api/v2', 'dashboard', 'panel', 'manage'];
-        $slugPool    = ['hello-world', 'getting-started', 'first-post', 'welcome', 'about-us', 'faq', 'docs', 'changelog'];
+        /** @var array{statics: int, per_group: int, groups: list<array{segment: string, kind: string}>} $filler */
+        $filler = require dirname(__DIR__, 2) . '/bench-filler-routes.php';
 
-        $registered = 0;
-        $i          = 0;
+        for ($i = 1; $i <= $filler['statics']; $i++) {
+            $router->get("/filler/{$i}");
+        }
 
-        while ($registered < $count) {
-            $controller = $controllers[$i % count($controllers)];
-            $action     = $actions[$i % count($actions)];
-            $section    = $sections[$i % count($sections)];
-            $slug       = $slugPool[$i % count($slugPool)];
-            $id         = $i + 1;
-
-            // Pattern 1: static route e.g. /admin/users/index
-            $path1 = "/{$section}/{$controller}/{$action}";
-            $router->add(['GET', 'POST'], $path1);
-            $registered += 2; // two methods
-
-            if ($registered >= $count) {
-                break;
+        // The index is a static segment, so each of the ten in a group is a distinct
+        // path rather than ten registrations of one placeholder.
+        foreach ($filler['groups'] as $group) {
+            for ($i = 1; $i <= $filler['per_group']; $i++) {
+                $router->get(match ($group['kind']) {
+                    'typed'    => "/filler/{$group['segment']}/{$i}/{id{$i}:int}",
+                    'nested'   => "/filler/{$group['segment']}/{$i}/{id{$i}:int}/posts/{post{$i}:int}",
+                    'wildcard' => "/filler/{$group['segment']}/{$i}/{file{$i}:*}",
+                });
             }
-
-            // Pattern 2: parametric route e.g. /api/v1/users/{id}
-            $path2 = "/{$section}/{$controller}/{param{$id}:int}";
-            $router->get($path2);
-            $registered++;
-
-            if ($registered >= $count) {
-                break;
-            }
-
-            // Pattern 3: nested parametric e.g. /api/v1/users/{id}/posts/{postId}
-            $path3 = "/{$section}/{$controller}/{param{$id}:int}/posts/{post{$id}:int}";
-            $router->get($path3);
-            $registered++;
-
-            if ($registered >= $count) {
-                break;
-            }
-
-            // Pattern 4: slug parametric e.g. /blog/hello-world
-            $path4 = "/blog/{$slug}";
-            $router->get($path4);
-            $registered++;
-
-            if ($registered >= $count) {
-                break;
-            }
-
-            // Pattern 5: wildcard e.g. /assets/css/{file:*}
-            $path5 = "/assets/" . strtolower($controller) . "/{file{$id}:*}";
-            $router->get($path5);
-            $registered++;
-
-            $i++;
         }
     }
 }

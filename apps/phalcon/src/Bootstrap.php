@@ -343,10 +343,27 @@ final class Bootstrap
         // attached in boot()).
         $router->addGet('/features/lifecycle-hooks', self::target('feature', 'lifecycleHooks'));
 
-        // 100 filler routes — never dispatched, they exist so the table size
-        // matches the other six apps.
-        for ($i = 1; $i <= 100; $i++) {
+        // Filler routes — never dispatched, they exist so the table size matches the
+        // other six apps. The mix is defined once in bench-filler-routes.php at the
+        // repo root, shared with all of them. Without the dynamic groups Phalcon would
+        // only ever be asked to match literals, which is not what this measures.
+        $filler = require dirname(__DIR__, 3) . '/bench-filler-routes.php';
+
+        for ($i = 1; $i <= $filler['statics']; $i++) {
             $router->addGet("/filler/{$i}", self::target('bench', 'filler'));
+        }
+
+        // The index is a static segment, so each of the ten in a group is a distinct
+        // path. Phalcon matches these with PCRE, which is the same cost model Azera's
+        // typed params use.
+        foreach ($filler['groups'] as $group) {
+            for ($i = 1; $i <= $filler['per_group']; $i++) {
+                $router->addGet(match ($group['kind']) {
+                    'typed'    => "/filler/{$group['segment']}/{$i}/([0-9]+)",
+                    'nested'   => "/filler/{$group['segment']}/{$i}/([0-9]+)/posts/([0-9]+)",
+                    'wildcard' => "/filler/{$group['segment']}/{$i}/(.*)",
+                }, self::target('bench', 'filler'));
+            }
         }
 
         // What every normal Phalcon app does: give the router a target for a

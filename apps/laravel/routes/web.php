@@ -50,7 +50,33 @@ Route::get('/features/lifecycle-hooks', [FeatureController::class, 'lifecycleHoo
 // Pointed at a CONTROLLER METHOD, not a closure. A closure route cannot be part of a
 // `route:cache` table as plain data, and every other app in this suite already uses a
 // method for its fillers. These routes are never dispatched by the benchmark; they
-// exist so every framework matches against a route table of the same size.
-for ($i = 1; $i <= 100; $i++) {
+// exist so every framework matches against a route table of the same size and the
+// same SHAPES -- see bench-filler-routes.php at the repo root for why the mix is
+// defined once rather than left to each app's own taste.
+$filler = require dirname(__DIR__, 3) . '/bench-filler-routes.php';
+
+for ($i = 1; $i <= $filler['statics']; $i++) {
     Route::get("/filler/{$i}", [BenchController::class, 'filler']);
+}
+
+// The index sits in the static part of the path, which is what makes each of the ten
+// a distinct route rather than ten registrations of one placeholder.
+foreach ($filler['groups'] as $group) {
+    for ($i = 1; $i <= $filler['per_group']; $i++) {
+        $path = match ($group['kind']) {
+            'typed'    => "/filler/{$group['segment']}/{$i}/{id}",
+            'nested'   => "/filler/{$group['segment']}/{$i}/{id}/posts/{postId}",
+            'wildcard' => "/filler/{$group['segment']}/{$i}/{path}",
+        };
+
+        $route = Route::get($path, [BenchController::class, 'filler']);
+
+        // Each group constrains its placeholders the way a real app would, so the
+        // matcher has to evaluate a typed pattern rather than a catch-all.
+        match ($group['kind']) {
+            'typed'    => $route->whereNumber('id'),
+            'nested'   => $route->whereNumber(['id', 'postId']),
+            'wildcard' => $route->where('path', '.*'),
+        };
+    }
 }

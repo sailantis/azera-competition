@@ -74,6 +74,22 @@ $routes->get('/features/rate-limit', 'Feature::rateLimit');
 $routes->get('/features/lifecycle-hooks', 'Feature::lifecycleHooks');
 
 // --- Filler routes (route-table size parity) -----------------------------
-foreach (range(1, 100) as $i) {
+// The mix is defined once in bench-filler-routes.php at the repo root, shared with
+// the other six apps: 70 static + 10 typed param + 10 nested params + 10 wildcard.
+// The index is part of the static portion so the ten routes in each group are
+// distinct paths rather than ten registrations of one placeholder.
+$filler = require dirname(__DIR__, 3) . '/bench-filler-routes.php';
+
+foreach (range(1, $filler['statics']) as $i) {
     $routes->get("/filler/{$i}", 'Bench::filler/' . $i);
+}
+
+foreach ($filler['groups'] as $group) {
+    for ($i = 1; $i <= $filler['per_group']; $i++) {
+        $routes->get(match ($group['kind']) {
+            'typed'    => "/filler/{$group['segment']}/{$i}/(:num)",
+            'nested'   => "/filler/{$group['segment']}/{$i}/(:num)/posts/(:num)",
+            'wildcard' => "/filler/{$group['segment']}/{$i}/(:any)",
+        }, 'Bench::filler');
+    }
 }

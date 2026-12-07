@@ -246,10 +246,27 @@ final class AppRoutesBootloader extends RoutesBootloader
             ->middleware(\App\Spiral\Middleware\LifecycleHookMiddleware::class);
 
         // --- Filler routes (route-table size parity with azera app) ------
-        foreach (\range(1, 100) as $i) {
+        // The mix is defined once in bench-filler-routes.php at the repo root, shared
+        // with the other six apps. The index is a static segment so the ten routes per
+        // group are distinct paths.
+        $filler = require dirname(__DIR__, 4) . '/bench-filler-routes.php';
+
+        foreach (\range(1, $filler['statics']) as $i) {
             $routes->add("filler:{$i}", "/filler/{$i}")
                 ->action(BenchController::class, 'filler')
                 ->methods('GET');
+        }
+
+        foreach ($filler['groups'] as $group) {
+            for ($i = 1; $i <= $filler['per_group']; $i++) {
+                $routes->add("filler:{$group['segment']}:{$i}", match ($group['kind']) {
+                    'typed'    => "/filler/{$group['segment']}/{$i}/<id:\d+>",
+                    'nested'   => "/filler/{$group['segment']}/{$i}/<id:\d+>/posts/<postId:\d+>",
+                    'wildcard' => "/filler/{$group['segment']}/{$i}/<path:.*>",
+                })
+                    ->action(BenchController::class, 'filler')
+                    ->methods('GET');
+            }
         }
     }
 }

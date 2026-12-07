@@ -206,8 +206,30 @@ final class Application extends BaseApplication
             $builder->connect('/features/lifecycle-hooks', ['controller' => 'Feature', 'action' => 'lifecycleHooks']);
 
             // --- Filler routes (route-table size parity) ---
-            for ($i = 1; $i <= 100; $i++) {
+            // The mix is defined once in bench-filler-routes.php at the repo root,
+            // shared with the other six apps. The index is a static segment so the ten
+            // routes per group are distinct.
+            $filler = require dirname(__DIR__, 3) . '/bench-filler-routes.php';
+
+            for ($i = 1; $i <= $filler['statics']; $i++) {
                 $builder->connect("/filler/{$i}", ['controller' => 'Bench', 'action' => 'filler', 'n' => (string) $i]);
+            }
+
+            foreach ($filler['groups'] as $group) {
+                for ($i = 1; $i <= $filler['per_group']; $i++) {
+                    $route = $builder->connect(match ($group['kind']) {
+                        'typed'    => "/filler/{$group['segment']}/{$i}/{id}",
+                        'nested'   => "/filler/{$group['segment']}/{$i}/{id}/posts/{postId}",
+                        'wildcard' => "/filler/{$group['segment']}/{$i}/{path}",
+                    }, ['controller' => 'Bench', 'action' => 'filler'])
+                        ->setMethods(['GET']);
+
+                    match ($group['kind']) {
+                        'typed'    => $route->setPatterns(['id' => '\d+'])->setPass(['id']),
+                        'nested'   => $route->setPatterns(['id' => '\d+', 'postId' => '\d+'])->setPass(['id', 'postId']),
+                        'wildcard' => $route->setPatterns(['path' => '.+'])->setPass(['path']),
+                    };
+                }
             }
         });
     }
