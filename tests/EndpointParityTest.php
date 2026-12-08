@@ -417,4 +417,91 @@ final class EndpointParityTest extends TestCase
             'the catch block must exit(1): a boot failure that returns 0 reads as "cache warmed"'
         );
     }
+
+    /**
+     * Every app builds its filler routes from the ONE shared definition.
+     *
+     * The filler routes exist so each framework matches against a table of the same
+     * size AND the same shapes. Size alone is not enough, which is the mistake this
+     * pins against: for most of this suite's life the six non-Azera apps registered
+     * 100 plain static routes while Azera registered statics, typed params, nested
+     * params and wildcards together — so Azera was the only entrant asked to run a
+     * dynamic match on this table at all, and it was compared against frameworks
+     * whose fillers were free hash lookups.
+     *
+     * The Azera generator was additionally wrong on its own terms: it cycled fixed
+     * pools modulo their length, registering every `/blog/<slug>` path twice and
+     * stopping at 83 registrations for a request of 100, because each branch counted
+     * its own variable instead of the routes it had added.
+     *
+     * Seven hand-written copies cannot stay in step, so the mix lives in
+     * `bench-filler-routes.php` and each app reads it. This test is BEHAVIOURAL: it
+     * resolves the same `require` each app performs, from that app's own directory,
+     * which also catches a `dirname()` depth that points at the wrong level — a real
+     * bug that a source-text assertion would have missed.
+     *
+     * @dataProvider appProvider
+     */
+    public function testEveryAppResolvesTheSharedFillerDefinition(string $app): void
+    {
+        $root = self::repoRoot();
+        $file = self::routeFiles()[$app];
+
+        if ($app === 'symfony') {
+            // Symfony's routes.yaml imports this resource; the loop lives here.
+            $file = $root . '/apps/symfony/src/Routing/filler_routes.php';
+        }
+
+        $source = (string) file_get_contents($file);
+
+        self::assertStringContainsString(
+            'bench-filler-routes.php',
+            $source,
+            "{$app} does not read bench-filler-routes.php. Each app used to hardcode its "
+                . 'own filler count and shapes, which is how Azera ended up declaring '
+                . 'dynamic routes the six others never matched.',
+        );
+
+        self::assertMatchesRegularExpression(
+            '/dirname\(\s*__DIR__\s*,\s*(\d+)\s*\)\s*\.\s*[\'"]\/bench-filler-routes\.php[\'"]/',
+            $source,
+            "{$app} must resolve bench-filler-routes.php relative to its own directory",
+        );
+
+        preg_match('/dirname\(\s*__DIR__\s*,\s*(\d+)\s*\)\s*\.\s*[\'"]\/bench-filler-routes\.php[\'"]/', $source, $m);
+
+        // Rebuild exactly what the app does, so a wrong depth fails here instead of at
+        // runtime — `require` of a missing file is a fatal error, not a warning.
+        // `__DIR__` is the FILE's directory, so the climb starts there.
+        $resolved = \dirname(\dirname($file), (int) $m[1]) . '/bench-filler-routes.php';
+
+        self::assertFileExists(
+            $resolved,
+            "{$app} would require {$resolved}, which does not exist. The dirname() depth "
+                . 'must climb from this file to the repo root.',
+        );
+
+        $mix = require $resolved;
+
+        self::assertIsArray($mix, "{$app}'s shared definition must return the mix array");
+        self::assertArrayHasKey('groups', $mix);
+        self::assertCount(3, $mix['groups'], "{$app} must loop the three dynamic groups, "
+            . 'not just the static baseline');
+    }
+
+    /**
+     * The shared definition describes a 100-route table, which is the number every
+     * app's home page reports.
+     */
+    public function testTheSharedFillerDefinitionAddsUpToTheReportedTotal(): void
+    {
+        $mix = require self::repoRoot() . '/bench-filler-routes.php';
+
+        self::assertSame(100, $mix['total'], 'the home pages say "100 filler routes"');
+        self::assertSame(
+            $mix['total'],
+            $mix['statics'] + count($mix['groups']) * $mix['per_group'],
+            'the mix must add up to the total it advertises, or a table is silently short',
+        );
+    }
 }
