@@ -59,20 +59,24 @@ final class ApiController extends Controller
             'offset' => ($page - 1) * self::PAGE_SIZE,
         ]);
 
+        // Model::toArray() is the framework's own serializer: it walks the model's
+        // attributes and emits attribute => value. Verified to produce the payload
+        // the contract fixes — same keys, `id` already int — so there is nothing
+        // for a hand-written row() to add.
         $out = [];
         foreach ($items as $item) {
-            $out[] = self::row($item);
+            $out[] = $item->toArray();
         }
 
         return json_encode($out, JSON_UNESCAPED_SLASHES);
     }
 
     /**
-     * GET /api/items-fast — the same payload with hydration removed.
+     * GET /api/items-fast — the same payload with model construction removed.
      *
-     * Identical SQL, LIMIT and OFFSET to /api/items; the ONLY change is that rows come
-     * back as `Phalcon\Mvc\Model\Row` values instead of `Item` instances. `/api/items`
-     * minus this is the cost of hydrating models, with the query held constant.
+     * Identical SQL, LIMIT and OFFSET to /api/items, and still through the model
+     * query layer — only the per-row objects are gone. `/api/items` minus this is
+     * the cost of building rows as objects, with the query held constant.
      *
      * WHY THE MODEL QUERY AND NOT `$db->fetchAll()`. This used to issue raw SQL straight
      * through the DB adapter, which drops the ORM as well as hydration — two variables
@@ -92,24 +96,18 @@ final class ApiController extends Controller
     {
         $page = $this->page();
 
+        // ->toArray() materialises the whole page in one bulk fetch instead of
+        // iterating the Resultset one row at a time, and yields the payload shape
+        // directly — attribute-keyed arrays with `id` already int — so nothing has
+        // to be rebuilt before encoding.
         $rows = Item::query()
             ->columns(['id', 'title', 'created_at'])
             ->orderBy('id ASC')
             ->limit(self::PAGE_SIZE, ($page - 1) * self::PAGE_SIZE)
-            ->execute();
+            ->execute()
+            ->toArray();
 
-        $out = [];
-        foreach ($rows as $row) {
-            // Model\Row, not a model instance — but it still exposes ->id / ->title, so
-            // one serializer keeps this body byte-identical to /api/items.
-            $out[] = [
-                'id'         => (int) $row->id,
-                'title'      => (string) $row->title,
-                'created_at' => (string) $row->created_at,
-            ];
-        }
-
-        return json_encode($out, JSON_UNESCAPED_SLASHES);
+        return json_encode($rows, JSON_UNESCAPED_SLASHES);
     }
 
     /**
@@ -126,7 +124,7 @@ final class ApiController extends Controller
             return json_encode(['error' => 'Not Found'], JSON_UNESCAPED_SLASHES);
         }
 
-        return json_encode(self::row($item), JSON_UNESCAPED_SLASHES);
+        return json_encode($item->toArray(), JSON_UNESCAPED_SLASHES);
     }
 
     /**
@@ -157,21 +155,11 @@ final class ApiController extends Controller
         $item->created_at = $now;
         $item->save();
 
-        return json_encode(self::row($item), JSON_UNESCAPED_SLASHES);
+        return json_encode($item->toArray(), JSON_UNESCAPED_SLASHES);
     }
 
     private function page(): int
     {
         return (int) ($this->request->getQuery('page') ?? 1);
-    }
-
-    /** @return array<string,mixed> */
-    private static function row(Item $item): array
-    {
-        return [
-            'id'         => (int) $item->id,
-            'title'      => (string) $item->title,
-            'created_at' => (string) $item->created_at,
-        ];
     }
 }

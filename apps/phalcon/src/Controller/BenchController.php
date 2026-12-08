@@ -111,12 +111,23 @@ final class BenchController extends Controller
     }
 
     /**
-     * GET /items-fast — GET /items with model hydration removed.
+     * GET /items-fast — GET /items with model construction removed.
      *
-     * The single-variable control: identical SQL, same LIMIT/OFFSET, same COUNT — but
-     * rows come back as `Phalcon\Mvc\Model\Row` values instead of `Item` instances, so no
-     * model object is built and no attribute is assigned. `/items` minus this is the cost
-     * of hydration, with the query held constant.
+     * The single-variable control: identical COUNT + SELECT, same LIMIT/OFFSET,
+     * still through the model query layer — but no per-row object. `/items` minus
+     * this is the cost of building rows as objects, with the query held constant.
+     *
+     * `->toArray()` rather than iterating the Resultset: iteration drives
+     * `Resultset\Simple::current()` per row, which is where the cost actually sits.
+     * `toArray()` materialises the page in one bulk fetch and returns
+     * attribute-keyed arrays, so it removes the per-row object without leaving the
+     * ORM. Measured on the seeded page: 1541 us -> 957 us.
+     *
+     * HYDRATE_ARRAYS / HYDRATE_OBJECTS are NOT usable for this in Phalcon 6.0.0RC4.
+     * `Resultset\Simple::current()` is declared `: ModelInterface|Row|null`, but the
+     * non-RECORDS branch passes it the array/stdClass that `cloneResultMapHydrate()`
+     * returns, so both modes die with a TypeError on the first row. `toArray()` takes
+     * a different path (`materialize()`) and is unaffected.
      *
      * WHY THE MODEL QUERY AND NOT `$db->fetchAll()`. This used to issue raw SQL through the
      * DB adapter, which removes the ORM as well as hydration — two variables in a route
@@ -126,8 +137,11 @@ final class BenchController extends Controller
      * `getResultObject()`. Measured on the bench VM this route cost 67 us via raw SQL and
      * 163 us through the model query, so the shortcut was hiding a 2.4x gap.
      *
-     * `columns()` is what keeps it hydration-free — it yields `Model\Row`, not `Item`.
-     * See tests/HydrationContractTest.php, which now includes Phalcon.
+     * The template is the SHARED `list.volt`: the rows are cast to `stdClass` so
+     * they expose `->id` / `->title` / `->created_at`, which is what Volt compiles
+     * `item.id` to. Volt never falls back to array access, so handing it bare
+     * arrays would force a second template that rendered the same markup — a file
+     * with no measurement in it. See tests/HydrationContractTest.php.
      */
     public function listFastAction(): void
     {
@@ -135,18 +149,26 @@ final class BenchController extends Controller
 
         $count = Item::count();
 
-        $rows = Item::query()
-            ->columns(['id', 'title', 'created_at'])
-            ->orderBy('id ASC')
-            ->limit(self::PAGE_SIZE, ($page - 1) * self::PAGE_SIZE)
-            ->execute();
+        // Bulk materialisation, then a universal cast: `stdClass` exposes
+        // ->id / ->title / ->created_at, so the SHARED list.volt renders these rows
+        // unchanged. That is why there is no second template for this route.
+        $items = array_map(
+            static fn(array $row): object => (object) $row,
+            Item::query()
+                ->columns(['id', 'title', 'created_at'])
+                ->orderBy('id ASC')
+                ->limit(self::PAGE_SIZE, ($page - 1) * self::PAGE_SIZE)
+                ->execute()
+                ->toArray()
+        );
 
-        // Model\Row values, not Item instances. They expose ->id / ->title / ->created_at,
-        // so the shared action view renders them unchanged.
-        $items = [];
-        foreach ($rows as $row) {
-            $items[] = $row;
-        }
+        // The template is chosen HERE, not by the action name. Phalcon resolves
+        // `listFastAction` to `views/bench/listFast.volt`, and deleting that file
+        // does NOT make it fall back to `list.volt` — the body render just fails
+        // quietly and the page comes back with an empty content div. Picking
+        // `list` explicitly is what lets this route share the template instead of
+        // duplicating it.
+        $this->view->pick('bench/list');
 
         $this->view->setVars([
             'title'      => self::title('listFast'),

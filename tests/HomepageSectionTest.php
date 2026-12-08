@@ -178,23 +178,64 @@ final class HomepageSectionTest extends TestCase
     }
 
     /**
-     * Exactly one tab is selected, and it is the first.
+     * Exactly one tab is selected, and it is the route the section leads with.
      *
-     * Deciding the selection from the loop index (rather than from the number of
-     * panels already emitted) marked a tab selected that had been dropped for
-     * producing no chart, leaving the strip with nothing selected at all.
+     * Two failure modes are pinned. The first is the count: deciding the selection
+     * from the loop index (rather than from the number of panels already emitted)
+     * marked a tab selected that had been dropped for producing no chart, leaving
+     * the strip with nothing selected at all. The second is the identity: the strip
+     * draws the routes in reading order, so a selection derived from position would
+     * silently open on Home — which is what it did before this was stated.
      */
-    public function testExactlyOneTabIsSelectedAndItIsTheFirst(): void
+    public function testExactlyOneTabIsSelectedAndItIsTheDefaultRoute(): void
     {
         $section = $this->section();
 
         self::assertSame(1, preg_match_all('/aria-selected="true"/', $section));
 
-        $firstSelected = strpos($section, 'aria-selected="true"');
-        $firstOther    = strpos($section, 'aria-selected="false"');
-        self::assertIsInt($firstSelected);
-        self::assertIsInt($firstOther);
-        self::assertLessThan($firstOther, $firstSelected);
+        // The selected tab controls the panel for HOMEPAGE_DEFAULT_ROUTE, read
+        // back through the same slug the panel id is built from.
+        $expected = 'bench-' . \homepageSlug(HOMEPAGE_DEFAULT_ROUTE);
+
+        preg_match('/id="([a-z0-9-]+)-tab" aria-controls="([a-z0-9-]+)"\s+aria-selected="true"/', $section, $m);
+        self::assertNotEmpty($m, 'no tab is marked selected');
+
+        self::assertSame($expected, $m[1], 'the section opened on a route other than its default');
+        self::assertSame($expected, $m[2]);
+    }
+
+    /**
+     * The section opens on the API route, not on Home.
+     *
+     * Asserted as a LITERAL because the default is a product decision, not a
+     * consequence of the rest of the file: a test written against the constant
+     * passes whichever route the constant names, so it cannot notice the opening
+     * route changing — which is exactly the edit that would otherwise ship.
+     *
+     * The expectation is the API PANEL ID rather than the label, because the label
+     * comes from the shared registry and this is about which route leads.
+     */
+    public function testTheSectionOpensOnTheApiRoute(): void
+    {
+        $section = $this->section();
+
+        preg_match('/id="([a-z0-9-]+)-tab" aria-controls="([a-z0-9-]+)"\s+aria-selected="true"/', $section, $m);
+        self::assertSame('bench-api-items', $m[1] ?? null);
+
+        // And the reading order is unchanged: opening on a route must not move it
+        // to the front of the strip, or the strip stops being the reading order.
+        preg_match('/class="bench-tab"[^>]*>\s*\n\s*\n?\s*(C\d+)/', $section, $first);
+        self::assertSame('C2', $first[1] ?? null, 'the strip no longer starts with Home');
+    }
+
+    /** The default route is one the section draws; a default it cannot render is dead. */
+    public function testTheDefaultRouteIsOneOfTheDrawnRoutes(): void
+    {
+        self::assertContains(
+            HOMEPAGE_DEFAULT_ROUTE,
+            HOMEPAGE_ROUTES,
+            'the default route is not in the strip, so the selection can never land on it'
+        );
     }
 
     /** Every panel points at the tab that labels it, and every tab at its panel. */
@@ -212,7 +253,7 @@ final class HomepageSectionTest extends TestCase
     }
 
     /**
-     * The tabs appear in the page's READING order: C2, C6, C5.
+     * The tabs appear in the page's READING order: C2, C3, C4.
      *
      * Not numeric order, and not an accident: the API tab leads because the JSON
      * route is the narrower question — the same data work with no template — so a
@@ -224,11 +265,11 @@ final class HomepageSectionTest extends TestCase
      * The slugs are compared as INTEGERS because the slug is a `C` followed by a
      * number and a plain string sort puts `C10` before `C2`.
      *
-     * Note the gaps: the page draws C2 (`/`), C6 (`/api/items-fast`) and C5
-     * (`/items-fast`). C1 (`/echo`) and C3/C4 (the hydrating data routes) are
-     * measured and published, but not drawn here — this section compares SERVERS,
-     * so both data tabs draw the unhydrated route and hydration does not become a
-     * second variable between two charts.
+     * Note what is absent: the page draws C2 (`/`), C3 (`/api/items`) and C4
+     * (`/items`). C1 (`/echo`) and the `-fast` pair C5/C6 are measured and
+     * published, but not drawn here — this section draws the routes each
+     * framework serves by default, and the `-fast` pair is the control that
+     * quantifies hydration in the report.
      */
     public function testTabsFollowTheReadingOrder(): void
     {
@@ -240,7 +281,7 @@ final class HomepageSectionTest extends TestCase
         $numbers = array_map(static fn(string $s): int => (int) substr($s, 1), $m[1]);
 
         self::assertSame(
-            [2, 6, 5],
+            [2, 3, 4],
             $numbers,
             'the tab order is the page\'s reading order, not numeric: ' . implode(', ', $m[1])
         );

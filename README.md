@@ -389,8 +389,9 @@ cause.
   boot visible as the whole story in its row.
   Several plausible causes were measured and ruled out, and are recorded here so the next reader does
   not re-derive them: **file count** (Symfony includes 968 files to Spiral's 605 and is still 5×
-  faster); the **100 filler routes** (~1.0 ms, and every app registers them for route-table parity);
-  the **tokenizer read cache** (working correctly — 51.8 ms without it, 12.0 ms with — and removing its
+  faster); the **100 filler routes** (~1.0 ms, and every app registers them for route-table parity —
+  see the note below on what "parity" now means); the **tokenizer read cache** (working correctly —
+  51.8 ms without it, 12.0 ms with — and removing its
   bootloader from the real kernel changed boot by −0.3 ms, i.e. noise); the **slugify/uri-handler/
   lazy-pipeline singletons** (all correctly shared, as the app's own `AppRoutesBootloader` docblock
   claims); and the **pool config** (identical to Azera's).
@@ -444,6 +445,7 @@ cause.
   deleting state the server keeps - the same rule that stopped Phalcon re-deriving `modelsMetadata`.
   See `tests/RateLimitStatusTest.php`.
 - **SQLite** — a single-file embedded database keeps the DB cost comparable across frameworks and avoids external server variance. It favours frameworks with thin DB abstraction layers.
+- **Filler-route parity covers SHAPE, not just count.** Every app registers 100 routes it never dispatches, so each framework matches against a table of the same size. That was not enough, and for most of this suite's life it was silently unfair: the six non-Azera apps registered 100 plain statics while Azera registered statics, typed params, nested params and wildcards — so Azera was the only entrant asked to run a dynamic match on this table, against frameworks whose fillers were free hash lookups. Azera's generator was also wrong on its own terms: it cycled fixed pools modulo their length, registering every `/blog/<slug>` path twice and stopping at 83 registrations for a request of 100, because each branch counted its own variable rather than the routes it had added. The mix now lives in [`bench-filler-routes.php`](bench-filler-routes.php) — 70 static + 10 typed param + 10 nested params + 10 wildcard — and all seven apps read it, so a table cannot drift from the shapes it is compared on. `tests/EndpointParityTest.php` asserts each app resolves the shared file (a behavioural check: it rebuilds the app's own `require` and fails on a wrong `dirname()` depth, which is a real bug it caught) and that the mix adds up to the 100 routes the home pages report.
 - **Closure handlers** — where a framework allows, routes use closure/anonymous handlers to isolate routing+render+model cost from userland controller-class instantiation. Documented per adapter. This caveat no longer applies to Phalcon: its routes resolve to controller classes through the dispatcher, like every other entrant's.
 - **OPcache** — always run with `opcache.enable_cli=1` for fair bytecode-cache parity.
 - **A fixed-id upsert only costs a write if the row content actually changes** — `POST /items`, `POST /items-qb` and `POST /api/items` all upsert a fixed id (`999999`, `999997`, `999998`) with a title of `'Created Item ' . date('Y-m-d H:i:s')`, in **all seven** apps. `created_at` has one-second resolution and the id never changes, so two requests inside the same second propose identical rows and SQLite skips the commit instead of dirtying a page. Measured in rollback-journal mode: 40 identical upserts produced 4 `fdatasync` calls, 40 unique ones produced 160. Because every entrant does this identically, it does not distort the ranking — but it means those three rows under-report the cost of a real insert for everyone, and they measure "upsert an unchanged row" more often than "write". The feature-demo write endpoints (`/features/aop-tx`, `/features/aop-tx-direct`, `/features/events`, `/features/db-events`) must **not** do this, because there the write is the thing being measured; `tests/WriteTitleUniquenessTest.php` enforces a per-request suffix there. Phalcon was violating it alone, which made one entrant look 23× faster at a write it was not performing.
@@ -489,29 +491,31 @@ plot width; a logarithmic axis fixes the width but makes drawn length mean a
 ratio, which the report refuses for a documented reason. So the two models get two
 axes, stacked, each labelled with its server and model.
 
-**Why the route labels are `C2 — Home` / `C5 — HTML Items` / `C6 — API Items`.**
+**Why the route labels are `C2 — Home` / `C3 — API Items` / `C4 — HTML Items`.**
 Those identifiers come from
 `volucer-competition/results/competitions.tsv`, which is the shared route registry
-(its own header calls it the one place a route's identity lives). The three
-workloads were verified to be the same measurement in both suites, so a reader
-comparing the two product pages is comparing the same work. When the sibling
+(its own header calls it the one place a route's identity lives). When the sibling
 repository is not checked out the labels fall back to the bare route path rather
 than failing.
 
-**Both data tabs draw the unhydrated routes** — `/items-fast` (C5) and
-`/api/items-fast` (C6), not `/items` (C4) and `/api/items` (C3). Hydration is a
-property of the framework, not of the server, and this section compares servers:
-drawing a hydrating route beside an unhydrated one would put a second variable
-between two charts and call it one. `/api/items-fast` and `/items-fast` differ only
-in JSON serialization versus a template, which is the question the page is asking.
+**Both data tabs draw the routes a framework serves by default** — `/api/items`
+(C3) and `/items` (C4), not the `-fast` control pair. These are the ORM page the
+framework renders and the API response it serializes, which is the work a visitor
+comparing two servers is actually deciding between. The two routes differ only in
+JSON serialization versus a template, so each tab still varies exactly one thing:
+the deployment model.
 
-It also keeps both product pages on the same routes. `/api/items` and
-`/api/items-fast` share the label `API Items`, so a page drawing C3 while the
-Volucer page draws C6 would show one name over different work, and a reader moving
-between the two pages would have no way to tell. C3 and C4 are still measured and
-still published; the ORM report pair is what quantifies hydration. The gaps in the
-slug strip (2, 6, 5) are expected: the tabs are in reading order, not numeric
-order, because the API route is the narrower question and leads the two data tabs.
+The `-fast` routes (`/items-fast` C5, `/api/items-fast` C6) are still measured and
+still published; the ORM report pair is what quantifies what hydration costs. They
+are simply not the routes this page draws.
+
+**Consequence to know before quoting a figure.** C3/C4 and C6/C5 share labels, so
+the Volucer product page — which draws the unhydrated pair — and this one now draw
+the same *name* over different work. The slug (`C3` vs `C6`) is what distinguishes
+them, and the per-route note under each chart names the hydration difference in
+words. Anyone reconciling a number from one page against the other must read the
+slug. The tabs are in reading order (2, 3, 4), not numeric-gap order, because the
+API route is the narrower question and leads the two data tabs.
 
 The section never needs hand-editing. Re-run the script after a re-measure and the
 numbers, the alt text, the captions and the server versions all move together.

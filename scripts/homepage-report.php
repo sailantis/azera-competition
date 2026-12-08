@@ -51,19 +51,18 @@ declare(strict_types=1);
  *
  * WHY THE ROUTE LABELS COME FROM volucer-competition
  *
- * `C2 — Home`, `C3 — API Items`, `C5 — HTML Items` and `C6 — API Items` are the
- * identifiers the published report and the Volucer product page already use, and
+ * `C2 — Home`, `C3 — API Items` and `C4 — HTML Items` are the identifiers the
+ * published report and the Volucer product page already use, and
  * volucer-competition/results/competitions.tsv is the file that says so in its
  * own header ("the identity of a route lives here, once, and both generators
- * read it"). The workloads were verified to be the same measurement — `GET /` is
- * a template render with no database access, `/items-fast` a page of 20 rows plus
- * a COUNT with hydration off, `/api/items-fast` the same page serialized as JSON
- * with hydration also off — so a reader who compares the two product pages is
- * comparing the same work on the same routes.
+ * read it"). `GET /` is a template render with no database access, `/items` a
+ * page of 20 rows plus a COUNT hydrated into entities, and `/api/items` the same
+ * page serialized as JSON with the same hydration — the routes each framework
+ * serves by default.
  *
  * The registry is read when it is present and the labels fall back to the route
  * path when it is not: a standalone checkout of this repository still renders,
- * with a plain `GET /items-fast` on the tab instead of a `C5` nobody can look up.
+ * with a plain `GET /items` on the tab instead of a `C4` nobody can look up.
 
  * Usage:
  *   php scripts/homepage-report.php
@@ -95,26 +94,32 @@ use AzeraCompetition\Report\SvgChart;
  * cost; the ORM page is the full stack every entrant ships. A fourth would not
  * add a question, and the suite's other 21 endpoints are the report's subject.
  *
- * BOTH DATA TABS DRAW THE UNHYDRATED ROUTES: `GET /api/items-fast` (C6) and
- * `GET /items-fast` (C5) — not `/api/items` (C3) and `/items` (C4).
+ * BOTH DATA TABS DRAW THE HYDRATING ROUTES: `GET /api/items` (C3) and
+ * `GET /items` (C4) — not `/api/items-fast` (C6) and `/items-fast` (C5).
  *
- * Hydration is a property of the FRAMEWORK, not of the server, and this section
- * compares servers: drawing a hydrating route beside an unhydrated one would put
- * two variables between two charts and call it one. `/api/items-fast` and
- * `/items-fast` differ only in JSON serialization versus a template, which is the
- * question the page is asking.
+ * These are the routes every entrant actually serves in the product the page is
+ * selling: the ORM page the framework exists to render and the API response it
+ * exists to serialize. The `-fast` pairs answer a control question — what does
+ * hydration cost? — which is the report's subject, not this page's. A visitor
+ * comparing two servers should see the work the framework does by default.
  *
- * It also keeps the two product pages on the same routes. C3 and C6 share the
- * label `API Items`, so a page drawing C3 while the Volucer page draws C6 would
- * show the same name over different work, and a reader moving between them would
- * have no way to tell. Drawing the same three slugs is what makes the two sets of
- * charts comparable at all.
+ * `/api/items` and `/items` differ only in JSON serialization versus a template,
+ * which is the question the page is asking, so BOTH tabs still vary exactly one
+ * thing: the deployment model.
  *
- * C3 (`/api/items`) and C4 (`/items`) are still measured and still published —
- * they are the hydrating routes, and the ORM report pair is what quantifies what
- * hydration costs. They are simply not the routes this page leads with.
+ * WHAT THIS COSTS THE TWO-PAGE COMPARISON. C3/C4 and C6/C5 share labels, so the
+ * Volucer page (which draws the unhydrated pair) and this one now draw the same
+ * NAME over different work. That is a deliberate trade, and it is why the tab
+ * labels come from the shared registry rather than being typed here: the slug
+ * (C3 vs C6) still distinguishes them, and the per-route note under each chart
+ * names the hydration difference in words. Anyone reconciling a figure from one
+ * page against the other must read the slug, not the label.
  *
- * The order is the page's READING order (C2, C6, C5) and not the slug order, so a
+ * C6 (`/api/items-fast`) and C5 (`/items-fast`) are still measured and still
+ * published — they are the controls, and the ORM report pair is what quantifies
+ * what hydration costs. They are simply not the routes this page draws.
+ *
+ * The order is the page's READING order (C2, C3, C4) and not the slug order, so a
  * strip does not have to be numerically monotonic. The API tab leads because the
  * JSON route is the narrower question — the same data work with no template — and
  * a reader who abandons the figure after one tab should abandon it after the one
@@ -128,7 +133,21 @@ use AzeraCompetition\Report\SvgChart;
  * bare paths. `homepagePath()` drops the prefix at the boundary so neither side
  * has to know how the other spells it.
  */
-const HOMEPAGE_ROUTES = ['GET /', 'GET /api/items-fast', 'GET /items-fast'];
+const HOMEPAGE_ROUTES = ['GET /', 'GET /api/items', 'GET /items'];
+
+/**
+ * The route the section OPENS on.
+ *
+ * The reading order above still governs how the strip is drawn, but a reader who
+ * lands on the page and does not touch the strip sees this route's pair. It is
+ * the API route for the reason the order puts it first in argument: it is the
+ * narrower question, and it is the one that isolates the data path from the
+ * template.
+ *
+ * A route that produced no chart cannot lead, so a dataset missing this route
+ * falls back to the first route that did render rather than opening on nothing.
+ */
+const HOMEPAGE_DEFAULT_ROUTE = 'GET /api/items';
 
 /**
  * The two deployment models the section compares, and how each is described.
@@ -534,6 +553,11 @@ function homepageAltText(
  * existed, rather than an empty box. The tab/panel pairing is one tab per panel;
  * the script refuses a strip that does not match one for one.
  *
+ * The route the strip OPENS on is `HOMEPAGE_DEFAULT_ROUTE`, not the first route
+ * in the reading order. `bench-switch.ts` reads the markup rather than assuming
+ * index 0, so the selection is stated here once instead of being a second rule
+ * in the script.
+ *
  * @param array<string,array{slug:string,label:string,note:string}> $registry
  * @param list<string> $writtenCollector receives the chart filenames written
  */
@@ -630,20 +654,17 @@ function homepageSection(
             continue;
         }
 
-        // Selected state follows the FIRST ACCEPTED panel, not the first route
-        // tried: deciding it from the loop index marked a tab selected that had
-        // already been dropped, leaving the strip with no selected tab.
-        $tabs[] = sprintf(
-            "          <button type=\"button\" class=\"bench-tab\" role=\"tab\"\n"
-            . "            id=\"%s-tab\" aria-controls=\"%s\"\n"
-            . "            aria-selected=\"%s\">\n"
-            . "            %s\n"
-            . "          </button>",
-            $panelId,
-            $panelId,
-            $panels === [] ? 'true' : 'false',
-            homepageEscape(homepageRouteLabel($endpoint, $registry))
-        );
+        // Selected state is decided AFTER the loop, because the route the markup
+        // should open on is not necessarily the first one accepted: the strip
+        // keeps its reading order and only the `aria-selected` flag moves. A
+        // dataset that did not measure the leading route must not leave the strip
+        // with nothing selected, so the first accepted panel is the fallback —
+        // which is also what bench-switch.ts does when the markup names none.
+        $tabs[] = [
+            'id'      => $panelId,
+            'label'   => homepageRouteLabel($endpoint, $registry),
+            'default' => $endpoint === HOMEPAGE_DEFAULT_ROUTE,
+        ];
 
         $writtenCollector += $routeCharts;
 
@@ -655,7 +676,8 @@ function homepageSection(
             . "          <div class=\"row g-4 justify-content-center align-items-start\">\n"
             . "%s\n"
             . "          </div>\n"
-            . "        </div>",            $panelId,
+            . "        </div>",
+            $panelId,
             $panelId,
             $note === ''
                 ? ''
@@ -667,6 +689,33 @@ function homepageSection(
 
     if ($panels === []) {
         throw new RuntimeException('no route produced a chart; nothing to write');
+    }
+
+    // Exactly one tab is selected. The preferred route wins when it rendered;
+    // otherwise the first accepted panel does, because a strip with no selected
+    // tab has no focus target and no roving-tabindex anchor to start from.
+    $selectedId = null;
+    foreach ($tabs as $tab) {
+        if ($tab['default']) {
+            $selectedId = $tab['id'];
+            break;
+        }
+    }
+    $selectedId ??= $tabs[0]['id'];
+
+    $tabMarkup = [];
+    foreach ($tabs as $tab) {
+        $tabMarkup[] = sprintf(
+            "          <button type=\"button\" class=\"bench-tab\" role=\"tab\"\n"
+            . "            id=\"%s-tab\" aria-controls=\"%s\"\n"
+            . "            aria-selected=\"%s\">\n"
+            . "            %s\n"
+            . "          </button>",
+            $tab['id'],
+            $tab['id'],
+            $tab['id'] === $selectedId ? 'true' : 'false',
+            homepageEscape($tab['label'])
+        );
     }
 
     // The app count is read from the render, not typed: a dataset measured with a
@@ -721,7 +770,7 @@ function homepageSection(
     $switcher = '';
     if (count($panels) > 1) {
         $switcher = "      <div class=\"bench-switch\" role=\"tablist\" aria-label=\"Benchmark route\">\n"
-            . implode("\n", $tabs) . "\n"
+            . implode("\n", $tabMarkup) . "\n"
             . "      </div>\n";
     }
 

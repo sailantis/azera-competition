@@ -138,19 +138,29 @@ final class HydrationContractTest extends TestCase
             // been normalised. Removing the ORM is TWO variables in a route whose contract
             // is one, and it was worth 2.4x (HTML) and 3.8x (API) to Phalcon.
             //
-            // `->columns(` is the marker because that is the call that keeps the model
-            // query hydration-free: Phalcon returns `Mvc\Model\Row` values instead of model
-            // instances when explicit columns are selected, while `/items` and
-            // `/api/items` use `find()` and therefore hydrate `Item`.
+            // `->toArray()` is the marker, and it is a LATE correction. `->columns(` was
+            // the marker before it, on the belief that selecting explicit columns returns
+            // `Mvc\Model\Row` and that skipping the model object was therefore free. It is
+            // not: iterating that Resultset drives `Resultset\Simple::current()` per row,
+            // which is where Phalcon's cost actually sits, so both routes measured the
+            // same ~1450 us and the ratio sat at 1.00. `->toArray()` materialises the page
+            // in one bulk fetch instead.
+            //
+            // The HTML route casts the bulk arrays to `stdClass`, which is why it still
+            // renders the SHARED list.volt. Volt compiles `item.id` to `$item->id`
+            // unconditionally, so bare arrays would force a duplicate template; the cast
+            // is what keeps this entrant's view set the same size as the other six.
             'phalcon' => [
                 'html' => 'apps/phalcon/src/Controller/BenchController.php',
                 'api'  => 'apps/phalcon/src/Controller/ApiController.php',
                 'list' => 'listAction', 'listFast' => 'listFastAction',
                 'apiIndex' => 'indexAction', 'apiFast' => 'indexFastAction',
-                'htmlFast' => '->columns(',
-                'apiFastCall' => '->columns(',
-                'htmlWhat' => 'Item::query()->columns() (Model\\Row) instead of Item::find()',
-                'apiWhat' => 'Item::query()->columns() (Model\\Row) instead of Item::find()',
+                'htmlFast' => '->execute()',
+                'apiFastCall' => '->execute()',
+                'htmlMust' => '->toArray()',
+                'apiMust' => '->toArray()',
+                'htmlWhat' => 'Item::query()->...->execute()->toArray(), rows cast to stdClass',
+                'apiWhat' => 'Item::query()->...->execute()->toArray() (arrays), instead of Item::find()',
             ],
         ];
     }
@@ -213,6 +223,7 @@ final class HydrationContractTest extends TestCase
             $cfg['htmlFast'],
             self::methodBody($src, $cfg['listFast']),
             self::methodBody($src, $cfg['list']),
+            $cfg['htmlMust'] ?? null,
         );
     }
 
@@ -232,6 +243,7 @@ final class HydrationContractTest extends TestCase
             $cfg['apiFastCall'],
             self::methodBody($src, $cfg['apiFast']),
             self::methodBody($src, $cfg['apiIndex']),
+            $cfg['apiMust'] ?? null,
         );
     }
 
@@ -241,15 +253,37 @@ final class HydrationContractTest extends TestCase
         string $marker,
         string $fastBody,
         string $hydratedBody,
+        ?string $alsoRequires = null,
     ): void {
+        // Whitespace is stripped from both sides because a fluent chain is
+        // formatted across lines (`->execute()\n    ->toArray()`), so a literal
+        // comparison of a chained marker would fail on formatting alone — which is
+        // how the first version of this marker silently passed while asserting
+        // nothing.
+        $flat    = static fn(string $s): string => (string) preg_replace('~\s+~', '', $s);
+        $needle  = $flat($marker);
+        $flatFast = $flat($fastBody);
+
         self::assertStringContainsString(
-            $marker,
-            $fastBody,
+            $needle,
+            $flatFast,
             "{$label}: the control does not use {$what} — it would measure hydration it never removed"
         );
+        // A second marker for a control whose shape needs TWO calls to hold, e.g.
+        // Phalcon's `->columns(` + `->toArray()`: the bulk materialisation is what
+        // removes the per-row object, and the explicit column list is what keeps it
+        // out of the model-property path. Either alone is a route that can silently
+        // regress to measuring nothing.
+        if ($alsoRequires !== null) {
+            self::assertStringContainsString(
+                $flat($alsoRequires),
+                $flatFast,
+                "{$label}: the control also requires {$alsoRequires} to stay " . $what
+            );
+        }
         self::assertStringNotContainsString(
-            $marker,
-            $hydratedBody,
+            $needle,
+            $flat($hydratedBody),
             "{$label}: the hydrating route ALSO uses {$what} — the pair measures nothing"
         );
     }
@@ -315,6 +349,42 @@ final class HydrationContractTest extends TestCase
             '->find(',
             $body,
             'CI4 POST /items should re-read the row through the Model so the template gets an entity'
+        );
+    }
+
+    /**
+     * Phalcon's HTML control route must not carry its own template.
+     *
+     * `listFastAction()` gets attribute-keyed arrays from `->toArray()`, and Volt
+     * compiles `item.id` to `$item->id` unconditionally, so the obvious next step
+     * is a `listFast.volt` that reads `item['id']`. That file renders the SAME
+     * markup as `list.volt` — it contains no measurement — so it makes Phalcon the
+     * one entrant whose view set is larger and whose "control" includes a render
+     * difference the other six do not have.
+     *
+     * The cast to `stdClass` is what avoids it, and this asserts the choice rather
+     * than the symptom: no per-route list template, and the cast that makes the
+     * shared one work.
+     */
+    public function testPhalconRendersItsFastListThroughTheSharedTemplate(): void
+    {
+        $root = __DIR__ . '/..';
+
+        self::assertFileDoesNotExist(
+            $root . '/apps/phalcon/views/bench/listFast.volt',
+            'a dedicated listFast.volt duplicates list.volt byte for byte; cast the rows '
+                . 'to stdClass and let the shared template render them'
+        );
+
+        $body = str_replace(["\r", "\n", ' '], '', self::methodBody(
+            self::source('apps/phalcon/src/Controller/BenchController.php'),
+            'listFastAction',
+        ));
+
+        self::assertStringContainsString(
+            '(object)$row',
+            $body,
+            'listFastAction() must cast its bulk arrays to objects, or list.volt cannot read them'
         );
     }
 

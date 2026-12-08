@@ -497,7 +497,7 @@ final class BenchmarkConfig
                 . '(+13 us to -19 us, sign flips between runs), so enabling it would move '
                 . 'published numbers by an amount the harness cannot distinguish from zero. '
                 . 'The isolated per-statement win is real and driver-dependent, so it is worth '
-                . 'revisiting on PostgreSQL or MySQL, where it measured 50-70%.',
+                . 'revisiting on PostgreSQL or MySQL, where it is far larger than on SQLite.',
             'query-builder'  => 'builds the same page of 20 items with each framework\'s query builder '
                 . 'instead of its ORM, so the two data-access styles can be compared directly. '
                 . 'Azera\'s prepared-statement cache is disabled here for the same reason as '
