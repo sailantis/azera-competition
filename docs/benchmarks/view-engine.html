@@ -39,37 +39,37 @@ footer code{background:#f1f5f9;padding:1px 5px;border-radius:4px}
   <p class="lead">Seven engines rendering identical pages — a layout, an included partial, a loop over the items, and nested loops inside it. <strong>Clarity</strong> and <strong>Native</strong> are Azera engines; the rest are the template languages Azera adapts.</p>
 <p class="env"><strong>Environment</strong> — PHP 8.5.11 · Linux 6.8.0-139-generic · SAPI cli · OPcache (<code>opcache.enable_cli</code>): yes · JIT: tracing (buffer 64M) · Clarity template revalidate: 60 s</p>
 <p class="env"><strong>Budget</strong> — 10,000 renders × 30 runs, 200 items per render</p>
-<p class="env"><strong>Method</strong> — Steady-state timings: the render loop for each (engine, page) cell runs in its own fresh process against a warm cache: one untimed warm-up render, then runs x iterations-per-run timed renders. No order: each (engine, page) cell is measured in its own process, so measurement order cannot affect a cell. The first render was measured as one render in a fresh process with a cold template cache: engine class loading, template compile, cache write and one render.</p>
-<p class="env"><strong>Engines</strong> — Clarity dev-main (v0.7.0-1-g95e2339) · NativeEngine (Azera) dev-main (v0.7.0-3-gcd7a45d) · Plates 3.6.0 · Blade 12.69.2 · Twig 3.27.0 · Stempler 3.17.2 · Latte 3.1.6</p>
-<p class="env"><em>Measured 2026-12-02T17:33:17+00:00</em></p>
+<p class="env"><strong>Method</strong> — Steady-state timings: the render loop for each (engine, page) cell runs in its own fresh process against a warm cache: one untimed warm-up render, then runs x iterations-per-run timed renders. No order: each (engine, page) cell is measured in its own process, so measurement order cannot affect a cell. The first render was measured as one render in a fresh process with a cold template cache: template compile, cache write and one render. Each engine’s own runtime classes are loaded BEFORE the clock starts, because that cost is once-per-process and page-independent.</p>
+<p class="env"><strong>Engines</strong> — Clarity dev-main (v0.8.0-rc.1) · NativeEngine (Azera) dev-main (v0.7.0-4-g888270c+dirty) · Plates 3.6.0 · Blade 12.69.2 · Twig 3.27.0 · Stempler 3.17.2 · Latte 3.1.6</p>
+<p class="env"><em>Measured 2026-12-05T15:41:05+00:00</em></p>
 </header>
 <main>
 <h2>Nested loops</h2>
 <p class="note">The first rendering shape measured here: a layout, an included partial, a loop over 200 items that each emit a filtered label and a nested loop of ten spans — the only shape whose iteration nests, and so the largest render in the set. A time here and a time further down are not the same measurement — compare engines WITHIN a page.</p>
 <figure>
   <figcaption>Time per render</figcaption>
-  <img src="svg/view-engine/render-time.svg" alt="Time per render">
+  <img src="svg/view-engine/render-time.svg?v=4668a3540e" alt="Time per render">
   <p class="note">Dot: median render · caps: fastest observation and p95.</p>
 </figure>
 <figure>
   <figcaption>First render (fresh process, cold template cache)</figcaption>
-  <img src="svg/view-engine/warm-cost.svg" alt="First render (fresh process, cold template cache)">
-  <p class="note">The one-off cost of the first request after a deploy: engine boot, template compile, cache write and one render. Measured once per engine, each in its own fresh process; OPcache is on but its CLI segment is per-process, so the engine source is compiled there too.</p>
+  <img src="svg/view-engine/warm-cost.svg?v=938af623b4" alt="First render (fresh process, cold template cache)">
+  <p class="note">The one-off cost of the first request after a deploy, for THIS template: engine boot, the framework’s own wiring, compile, cache write and one render. Each engine’s own runtime classes are loaded before the clock starts, because that cost is once per process and belongs to no page.</p>
 </figure>
 <figure>
   <figcaption>Memory per run</figcaption>
-  <img src="svg/view-engine/memory.svg" alt="Memory per run">
+  <img src="svg/view-engine/memory.svg?v=e40be21a87" alt="Memory per run">
   <p class="note">Reads the PHP heap. Left cap: what the engine costs to have loaded, nothing rendered. Dot: what a whole run still holds, after a gc pass — memory_get_usage(false) after a whole run of iterations_per_run renders in a fresh process, gc_collect_cycles() called first. Right cap: the run&#039;s high-water mark. Memory probe: a fresh process with opcache.enable_cli=1 but a per-process CLI segment, so engine source is compiled in that process.</p>
 </figure>
 <h3>Results</h3>
-<table><thead><tr><th>Engine</th><th>First render (ms)</th><th>Mean (ms)</th><th>Median (ms)</th><th>Min (ms)</th><th>p95 (ms)</th><th>Retained (MB)</th><th>Peak (MB)</th></tr></thead><tbody>
-<tr><th scope="row"><span class="dot" style="--c:#3459e6"></span>Clarity</th><td>30.039</td><td>0.357</td><td>0.346</td><td>0.324</td><td>0.413</td><td>2.35</td><td>2.76</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#777bb3"></span>Native</th><td>1.446</td><td>0.408</td><td>0.396</td><td>0.373</td><td>0.468</td><td>1.61</td><td>2.15</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#e8590c"></span>Plates</th><td>3.636</td><td>0.439</td><td>0.423</td><td>0.400</td><td>0.511</td><td>1.68</td><td>2.56</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#0b7285"></span>Stempler</th><td>59.878</td><td>0.439</td><td>0.425</td><td>0.400</td><td>0.504</td><td>2.42</td><td>2.84</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#d6336c"></span>Latte</th><td>86.589</td><td>0.629</td><td>0.605</td><td>0.577</td><td>0.725</td><td>2.88</td><td>8.56</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#e5484d"></span>Blade</th><td>39.208</td><td>0.672</td><td>0.648</td><td>0.611</td><td>0.777</td><td>3.01</td><td>3.49</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#8044db"></span>Twig</th><td>61.666</td><td>1.074</td><td>1.039</td><td>0.988</td><td>1.248</td><td>2.93</td><td>3.62</td></tr>
+<table><thead><tr><th>Engine</th><th>First render (ms)</th><th>Compile (ms)</th><th>Mean (ms)</th><th>Median (ms)</th><th>Min (ms)</th><th>p95 (ms)</th><th>Retained (MB)</th><th>Peak (MB)</th></tr></thead><tbody>
+<tr><th scope="row"><span class="dot" style="--c:#3459e6"></span>Clarity</th><td>5.224</td><td>1.226</td><td>0.354</td><td>0.344</td><td>0.325</td><td>0.406</td><td>2.35</td><td>2.74</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#777bb3"></span>Native</th><td>1.458</td><td>—</td><td>0.408</td><td>0.396</td><td>0.373</td><td>0.470</td><td>1.61</td><td>2.15</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#0b7285"></span>Stempler</th><td>58.989</td><td>4.173</td><td>0.440</td><td>0.426</td><td>0.402</td><td>0.506</td><td>2.42</td><td>2.84</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#e8590c"></span>Plates</th><td>2.616</td><td>—</td><td>0.443</td><td>0.428</td><td>0.406</td><td>0.515</td><td>1.68</td><td>2.57</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#d6336c"></span>Latte</th><td>74.609</td><td>5.783</td><td>0.631</td><td>0.606</td><td>0.579</td><td>0.734</td><td>2.88</td><td>8.56</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#e5484d"></span>Blade</th><td>21.598</td><td>1.185</td><td>0.670</td><td>0.647</td><td>0.610</td><td>0.776</td><td>3.01</td><td>3.49</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#8044db"></span>Twig</th><td>51.039</td><td>2.452</td><td>1.068</td><td>1.033</td><td>0.986</td><td>1.241</td><td>2.93</td><td>3.62</td></tr>
 </tbody></table>
 <p class="note">A cell here is the median of one engine's own renders in its own fresh process — not a shared high-water mark.</p>
 <section id="page-mixed">
@@ -77,28 +77,28 @@ footer code{background:#f1f5f9;padding:1px 5px;border-radius:4px}
   <p class="note">Rendering the heavy page: 20 flat variables each read twice (as text and as a data-value attribute) plus 20 rows of six fields each, over 40 flat variable accesses per render and 1440 in total at 200 items, with every value HTML-special so the escape path does real work in both the body and an attribute context. A figure here and a figure above are different measurements — compare engines within a page, not across pages.</p>
 <figure>
   <figcaption>Time per render — Mixed</figcaption>
-  <img src="svg/view-engine/mixed-render-time.svg" alt="Time per render — Mixed">
+  <img src="svg/view-engine/mixed-render-time.svg?v=a4b14783ea" alt="Time per render — Mixed">
   <p class="note">Dot: median render · caps: fastest observation and p95.</p>
 </figure>
 <figure>
   <figcaption>First render (fresh process, cold template cache) — Mixed</figcaption>
-  <img src="svg/view-engine/mixed-warm-cost.svg" alt="First render (fresh process, cold template cache) — Mixed">
-  <p class="note">The one-off cost of the first request after a deploy: engine boot, template compile, cache write and one render. Measured once per engine, each in its own fresh process; OPcache is on but its CLI segment is per-process, so the engine source is compiled there too.</p>
+  <img src="svg/view-engine/mixed-warm-cost.svg?v=26eaacddb3" alt="First render (fresh process, cold template cache) — Mixed">
+  <p class="note">The one-off cost of the first request after a deploy, for THIS template: engine boot, the framework’s own wiring, compile, cache write and one render. Each engine’s own runtime classes are loaded before the clock starts, because that cost is once per process and belongs to no page.</p>
 </figure>
 <figure>
   <figcaption>Memory per run — Mixed</figcaption>
-  <img src="svg/view-engine/mixed-memory.svg" alt="Memory per run — Mixed">
+  <img src="svg/view-engine/mixed-memory.svg?v=9e747d8329" alt="Memory per run — Mixed">
   <p class="note">Reads the PHP heap. Left cap: what the engine costs to have loaded, nothing rendered. Dot: what a whole run still holds, after a gc pass — memory_get_usage(false) after a whole run of iterations_per_run renders in a fresh process, gc_collect_cycles() called first. Right cap: the run&#039;s high-water mark. Memory probe: a fresh process with opcache.enable_cli=1 but a per-process CLI segment, so engine source is compiled in that process.</p>
 </figure>
   <h3>Results</h3>
-  <table><thead><tr><th>Engine</th><th>First render (ms)</th><th>Mean (ms)</th><th>Median (ms)</th><th>Min (ms)</th><th>p95 (ms)</th><th>Retained (MB)</th><th>Peak (MB)</th></tr></thead><tbody>
-<tr><th scope="row"><span class="dot" style="--c:#3459e6"></span>Clarity</th><td>45.687</td><td>0.280</td><td>0.271</td><td>0.255</td><td>0.329</td><td>2.48</td><td>3.56</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#777bb3"></span>Native</th><td>1.724</td><td>0.315</td><td>0.306</td><td>0.290</td><td>0.363</td><td>1.73</td><td>2.79</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#0b7285"></span>Stempler</th><td>80.991</td><td>0.334</td><td>0.324</td><td>0.309</td><td>0.381</td><td>2.59</td><td>3.26</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#e8590c"></span>Plates</th><td>5.160</td><td>0.354</td><td>0.343</td><td>0.318</td><td>0.409</td><td>1.80</td><td>2.65</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#d6336c"></span>Latte</th><td>114.322</td><td>0.456</td><td>0.440</td><td>0.416</td><td>0.521</td><td>3.02</td><td>11.15</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#e5484d"></span>Blade</th><td>41.218</td><td>0.569</td><td>0.557</td><td>0.514</td><td>0.651</td><td>3.13</td><td>3.46</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#8044db"></span>Twig</th><td>93.340</td><td>0.635</td><td>0.614</td><td>0.583</td><td>0.732</td><td>3.09</td><td>4.75</td></tr>
+  <table><thead><tr><th>Engine</th><th>First render (ms)</th><th>Compile (ms)</th><th>Mean (ms)</th><th>Median (ms)</th><th>Min (ms)</th><th>p95 (ms)</th><th>Retained (MB)</th><th>Peak (MB)</th></tr></thead><tbody>
+<tr><th scope="row"><span class="dot" style="--c:#3459e6"></span>Clarity</th><td>25.539</td><td>1.644</td><td>0.278</td><td>0.270</td><td>0.256</td><td>0.322</td><td>2.48</td><td>3.56</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#777bb3"></span>Native</th><td>1.798</td><td>—</td><td>0.316</td><td>0.307</td><td>0.289</td><td>0.362</td><td>1.73</td><td>2.79</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#0b7285"></span>Stempler</th><td>84.451</td><td>9.668</td><td>0.337</td><td>0.326</td><td>0.309</td><td>0.389</td><td>2.59</td><td>3.26</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#e8590c"></span>Plates</th><td>3.780</td><td>—</td><td>0.352</td><td>0.341</td><td>0.320</td><td>0.405</td><td>1.80</td><td>2.65</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#d6336c"></span>Latte</th><td>106.018</td><td>11.290</td><td>0.463</td><td>0.445</td><td>0.419</td><td>0.539</td><td>3.02</td><td>11.15</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#e5484d"></span>Blade</th><td>23.055</td><td>1.032</td><td>0.568</td><td>0.555</td><td>0.513</td><td>0.658</td><td>3.13</td><td>3.44</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#8044db"></span>Twig</th><td>78.290</td><td>3.795</td><td>0.636</td><td>0.615</td><td>0.582</td><td>0.734</td><td>3.09</td><td>4.68</td></tr>
 </tbody></table>
 </section>
 <section id="page-entities">
@@ -106,28 +106,28 @@ footer code{background:#f1f5f9;padding:1px 5px;border-radius:4px}
   <p class="note">Rendering two properties, a nested object, a nullable property behind a default, and an array inside an object. A figure here and a figure above are different measurements — compare engines within a page, not across pages.</p>
 <figure>
   <figcaption>Time per render — Objects</figcaption>
-  <img src="svg/view-engine/entities-render-time.svg" alt="Time per render — Objects">
+  <img src="svg/view-engine/entities-render-time.svg?v=1c3cee85e6" alt="Time per render — Objects">
   <p class="note">Dot: median render · caps: fastest observation and p95.</p>
 </figure>
 <figure>
   <figcaption>First render (fresh process, cold template cache) — Objects</figcaption>
-  <img src="svg/view-engine/entities-warm-cost.svg" alt="First render (fresh process, cold template cache) — Objects">
-  <p class="note">The one-off cost of the first request after a deploy: engine boot, template compile, cache write and one render. Measured once per engine, each in its own fresh process; OPcache is on but its CLI segment is per-process, so the engine source is compiled there too.</p>
+  <img src="svg/view-engine/entities-warm-cost.svg?v=da9cb7b7b8" alt="First render (fresh process, cold template cache) — Objects">
+  <p class="note">The one-off cost of the first request after a deploy, for THIS template: engine boot, the framework’s own wiring, compile, cache write and one render. Each engine’s own runtime classes are loaded before the clock starts, because that cost is once per process and belongs to no page.</p>
 </figure>
 <figure>
   <figcaption>Memory per run — Objects</figcaption>
-  <img src="svg/view-engine/entities-memory.svg" alt="Memory per run — Objects">
+  <img src="svg/view-engine/entities-memory.svg?v=73d65e9ae1" alt="Memory per run — Objects">
   <p class="note">Reads the PHP heap. Left cap: what the engine costs to have loaded, nothing rendered. Dot: what a whole run still holds, after a gc pass — memory_get_usage(false) after a whole run of iterations_per_run renders in a fresh process, gc_collect_cycles() called first. Right cap: the run&#039;s high-water mark. Memory probe: a fresh process with opcache.enable_cli=1 but a per-process CLI segment, so engine source is compiled in that process.</p>
 </figure>
   <h3>Results</h3>
-  <table><thead><tr><th>Engine</th><th>First render (ms)</th><th>Mean (ms)</th><th>Median (ms)</th><th>Min (ms)</th><th>p95 (ms)</th><th>Retained (MB)</th><th>Peak (MB)</th></tr></thead><tbody>
-<tr><th scope="row"><span class="dot" style="--c:#3459e6"></span>Clarity</th><td>30.155</td><td>0.084</td><td>0.080</td><td>0.077</td><td>0.106</td><td>2.37</td><td>2.78</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#777bb3"></span>Native</th><td>1.252</td><td>0.106</td><td>0.100</td><td>0.096</td><td>0.129</td><td>1.64</td><td>2.15</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#e8590c"></span>Plates</th><td>3.763</td><td>0.116</td><td>0.109</td><td>0.105</td><td>0.143</td><td>1.70</td><td>2.15</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#0b7285"></span>Stempler</th><td>66.368</td><td>0.121</td><td>0.115</td><td>0.110</td><td>0.146</td><td>2.46</td><td>2.88</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#d6336c"></span>Latte</th><td>94.079</td><td>0.247</td><td>0.237</td><td>0.225</td><td>0.289</td><td>2.91</td><td>8.33</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#e5484d"></span>Blade</th><td>37.986</td><td>0.268</td><td>0.258</td><td>0.242</td><td>0.319</td><td>3.03</td><td>3.34</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#8044db"></span>Twig</th><td>63.930</td><td>0.420</td><td>0.405</td><td>0.381</td><td>0.495</td><td>2.99</td><td>3.26</td></tr>
+  <table><thead><tr><th>Engine</th><th>First render (ms)</th><th>Compile (ms)</th><th>Mean (ms)</th><th>Median (ms)</th><th>Min (ms)</th><th>p95 (ms)</th><th>Retained (MB)</th><th>Peak (MB)</th></tr></thead><tbody>
+<tr><th scope="row"><span class="dot" style="--c:#3459e6"></span>Clarity</th><td>6.049</td><td>0.956</td><td>0.083</td><td>0.079</td><td>0.076</td><td>0.103</td><td>2.37</td><td>2.76</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#777bb3"></span>Native</th><td>1.251</td><td>—</td><td>0.105</td><td>0.100</td><td>0.096</td><td>0.128</td><td>1.64</td><td>2.15</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#e8590c"></span>Plates</th><td>3.020</td><td>—</td><td>0.115</td><td>0.109</td><td>0.105</td><td>0.139</td><td>1.70</td><td>2.15</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#0b7285"></span>Stempler</th><td>64.622</td><td>4.252</td><td>0.121</td><td>0.115</td><td>0.110</td><td>0.144</td><td>2.46</td><td>2.88</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#d6336c"></span>Latte</th><td>85.105</td><td>5.807</td><td>0.250</td><td>0.238</td><td>0.226</td><td>0.301</td><td>2.91</td><td>8.33</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#e5484d"></span>Blade</th><td>22.041</td><td>0.602</td><td>0.267</td><td>0.258</td><td>0.242</td><td>0.317</td><td>3.03</td><td>3.43</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#8044db"></span>Twig</th><td>61.612</td><td>2.096</td><td>0.418</td><td>0.402</td><td>0.379</td><td>0.493</td><td>2.99</td><td>3.60</td></tr>
 </tbody></table>
 </section>
 <section id="page-entities-array">
@@ -135,28 +135,28 @@ footer code{background:#f1f5f9;padding:1px 5px;border-radius:4px}
   <p class="note">Rendering the same content in the same order with the same values held as nested arrays, so access shape is the only difference. A figure here and a figure above are different measurements — compare engines within a page, not across pages.</p>
 <figure>
   <figcaption>Time per render — Objects as arrays</figcaption>
-  <img src="svg/view-engine/entities-array-render-time.svg" alt="Time per render — Objects as arrays">
+  <img src="svg/view-engine/entities-array-render-time.svg?v=9fb5a94883" alt="Time per render — Objects as arrays">
   <p class="note">Dot: median render · caps: fastest observation and p95.</p>
 </figure>
 <figure>
   <figcaption>First render (fresh process, cold template cache) — Objects as arrays</figcaption>
-  <img src="svg/view-engine/entities-array-warm-cost.svg" alt="First render (fresh process, cold template cache) — Objects as arrays">
-  <p class="note">The one-off cost of the first request after a deploy: engine boot, template compile, cache write and one render. Measured once per engine, each in its own fresh process; OPcache is on but its CLI segment is per-process, so the engine source is compiled there too.</p>
+  <img src="svg/view-engine/entities-array-warm-cost.svg?v=8f266abd8c" alt="First render (fresh process, cold template cache) — Objects as arrays">
+  <p class="note">The one-off cost of the first request after a deploy, for THIS template: engine boot, the framework’s own wiring, compile, cache write and one render. Each engine’s own runtime classes are loaded before the clock starts, because that cost is once per process and belongs to no page.</p>
 </figure>
 <figure>
   <figcaption>Memory per run — Objects as arrays</figcaption>
-  <img src="svg/view-engine/entities-array-memory.svg" alt="Memory per run — Objects as arrays">
+  <img src="svg/view-engine/entities-array-memory.svg?v=b334aae0cf" alt="Memory per run — Objects as arrays">
   <p class="note">Reads the PHP heap. Left cap: what the engine costs to have loaded, nothing rendered. Dot: what a whole run still holds, after a gc pass — memory_get_usage(false) after a whole run of iterations_per_run renders in a fresh process, gc_collect_cycles() called first. Right cap: the run&#039;s high-water mark. Memory probe: a fresh process with opcache.enable_cli=1 but a per-process CLI segment, so engine source is compiled in that process.</p>
 </figure>
   <h3>Results</h3>
-  <table><thead><tr><th>Engine</th><th>First render (ms)</th><th>Mean (ms)</th><th>Median (ms)</th><th>Min (ms)</th><th>p95 (ms)</th><th>Retained (MB)</th><th>Peak (MB)</th></tr></thead><tbody>
-<tr><th scope="row"><span class="dot" style="--c:#3459e6"></span>Clarity</th><td>31.524</td><td>0.086</td><td>0.081</td><td>0.079</td><td>0.109</td><td>2.43</td><td>3.19</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#777bb3"></span>Native</th><td>1.260</td><td>0.109</td><td>0.103</td><td>0.097</td><td>0.136</td><td>1.69</td><td>2.15</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#e8590c"></span>Plates</th><td>3.806</td><td>0.116</td><td>0.109</td><td>0.105</td><td>0.142</td><td>1.76</td><td>2.15</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#0b7285"></span>Stempler</th><td>65.744</td><td>0.124</td><td>0.118</td><td>0.112</td><td>0.147</td><td>2.51</td><td>2.93</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#d6336c"></span>Latte</th><td>95.980</td><td>0.251</td><td>0.241</td><td>0.229</td><td>0.294</td><td>2.97</td><td>8.40</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#e5484d"></span>Blade</th><td>39.877</td><td>0.272</td><td>0.263</td><td>0.246</td><td>0.325</td><td>3.09</td><td>3.39</td></tr>
-<tr><th scope="row"><span class="dot" style="--c:#8044db"></span>Twig</th><td>66.170</td><td>0.359</td><td>0.347</td><td>0.327</td><td>0.419</td><td>3.04</td><td>3.31</td></tr>
+  <table><thead><tr><th>Engine</th><th>First render (ms)</th><th>Compile (ms)</th><th>Mean (ms)</th><th>Median (ms)</th><th>Min (ms)</th><th>p95 (ms)</th><th>Retained (MB)</th><th>Peak (MB)</th></tr></thead><tbody>
+<tr><th scope="row"><span class="dot" style="--c:#3459e6"></span>Clarity</th><td>5.967</td><td>0.936</td><td>0.086</td><td>0.081</td><td>0.079</td><td>0.108</td><td>2.43</td><td>3.16</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#777bb3"></span>Native</th><td>1.274</td><td>—</td><td>0.107</td><td>0.102</td><td>0.097</td><td>0.129</td><td>1.69</td><td>2.15</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#e8590c"></span>Plates</th><td>2.713</td><td>—</td><td>0.115</td><td>0.109</td><td>0.104</td><td>0.141</td><td>1.76</td><td>2.15</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#0b7285"></span>Stempler</th><td>63.032</td><td>4.289</td><td>0.124</td><td>0.119</td><td>0.112</td><td>0.149</td><td>2.51</td><td>2.93</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#d6336c"></span>Latte</th><td>85.114</td><td>5.799</td><td>0.253</td><td>0.241</td><td>0.227</td><td>0.303</td><td>2.97</td><td>8.40</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#e5484d"></span>Blade</th><td>20.727</td><td>0.599</td><td>0.271</td><td>0.261</td><td>0.243</td><td>0.325</td><td>3.09</td><td>3.48</td></tr>
+<tr><th scope="row"><span class="dot" style="--c:#8044db"></span>Twig</th><td>61.626</td><td>2.029</td><td>0.357</td><td>0.346</td><td>0.326</td><td>0.417</td><td>3.04</td><td>3.66</td></tr>
 </tbody></table>
 </section>
 </main>

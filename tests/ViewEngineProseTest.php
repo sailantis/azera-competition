@@ -288,10 +288,28 @@ final class ViewEngineProseTest extends TestCase
             'docs/images/benchmarks/mixed-render-time.svg',
             'docs/images/benchmarks/mixed-memory.svg',
         ] as $img) {
-            self::assertStringContainsString('](' . $img . ')', $body, "{$rel} must embed {$img}");
+            // The URL carries a `?v=<content hash>` cache-buster, so the chart is
+            // matched by PATH and the stamp is checked separately: a bare-path
+            // assertion here would fail the moment a publish restamped the README,
+            // and would pin the absence of the very thing that keeps the figure
+            // current on GitHub.
+            self::assertMatchesRegularExpression(
+                '/\]\(' . preg_quote($img, '/') . '(\?v=[0-9a-f]{10})?\)/',
+                $body,
+                "{$rel} must embed {$img}"
+            );
             self::assertFileExists(
                 self::sibling('clarity-engine/' . $img),
                 "{$rel} links {$img}, which is not there — a renamed chart must not leave a broken image"
+            );
+            // And the stamp must be the hash of the bytes in the repository, or the
+            // first re-measure would put a new figure under an old cache key.
+            self::assertStringContainsString(
+                '](' . $img . '?v=' . substr(hash('sha256', (string) file_get_contents(
+                    self::sibling('clarity-engine/' . $img)
+                )), 0, 10) . ')',
+                $body,
+                "{$rel} must stamp {$img} with the hash of the chart beside it"
             );
         }
 

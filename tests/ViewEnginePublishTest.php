@@ -46,15 +46,15 @@ final class ViewEnginePublishTest extends TestCase
     private static function dataset(): array
     {
         $engines = [
-            'native'  => ['first' => 1.5, 'mean' => 0.90, 'min' => 0.85, 'median' => 0.88, 'p95' => 1.10, 'base' => 3145728, 'use1' => 3250585, 'retained' => 3250585, 'peak' => 4194304],
-            'clarity' => ['first' => 0.6, 'mean' => 0.80, 'min' => 0.75, 'median' => 0.78, 'p95' => 0.95, 'base' => 3670016, 'use1' => 4194304, 'retained' => 4194304, 'peak' => 5242880],
+            'native'  => ['first' => 1.5, 'mean' => 0.90, 'min' => 0.85, 'median' => 0.88, 'p95' => 1.10, 'base' => 3145728, 'use1' => 3250585, 'retained' => 3250585, 'peak' => 4194304, 'compile' => null],
+            'clarity' => ['first' => 0.6, 'mean' => 0.80, 'min' => 0.75, 'median' => 0.78, 'p95' => 0.95, 'base' => 3670016, 'use1' => 4194304, 'retained' => 4194304, 'peak' => 5242880, 'compile' => 1.2],
             // The same engine in open mode: a hair slower here purely so the two
             // rows are distinguishable in a rendered chart, which is what makes a
             // renderer that collapsed them visible.
-            'clarity-open' => ['first' => 0.6, 'mean' => 0.82, 'min' => 0.77, 'median' => 0.79, 'p95' => 0.97, 'base' => 3670016, 'use1' => 4227072, 'retained' => 4227072, 'peak' => 5308416],
-            'plates'       => ['first' => 8.0, 'mean' => 1.20, 'min' => 1.10, 'median' => 1.18, 'p95' => 1.40, 'base' => 3250585, 'use1' => 4089446, 'retained' => 4089446, 'peak' => 6291456],
-            'blade'        => ['first' => 130.0, 'mean' => 1.80, 'min' => 1.60, 'median' => 1.75, 'p95' => 2.10, 'base' => 3303014, 'use1' => 6815744, 'retained' => 6815744, 'peak' => 8388608],
-            'twig'         => ['first' => 170.0, 'mean' => 2.20, 'min' => 2.00, 'median' => 2.15, 'p95' => 2.60, 'base' => 3303014, 'use1' => 7130316, 'retained' => 7130316, 'peak' => 8912896],
+            'clarity-open' => ['first' => 0.6, 'mean' => 0.82, 'min' => 0.77, 'median' => 0.79, 'p95' => 0.97, 'base' => 3670016, 'use1' => 4227072, 'retained' => 4227072, 'peak' => 5308416, 'compile' => 1.3],
+            'plates'       => ['first' => 8.0, 'mean' => 1.20, 'min' => 1.10, 'median' => 1.18, 'p95' => 1.40, 'base' => 3250585, 'use1' => 4089446, 'retained' => 4089446, 'peak' => 6291456, 'compile' => null],
+            'blade'        => ['first' => 130.0, 'mean' => 1.80, 'min' => 1.60, 'median' => 1.75, 'p95' => 2.10, 'base' => 3303014, 'use1' => 6815744, 'retained' => 6815744, 'peak' => 8388608, 'compile' => 0.9],
+            'twig'         => ['first' => 170.0, 'mean' => 2.20, 'min' => 2.00, 'median' => 2.15, 'p95' => 2.60, 'base' => 3303014, 'use1' => 7130316, 'retained' => 7130316, 'peak' => 8912896, 'compile' => 2.7],
         ];
 
         $results = [];
@@ -62,6 +62,7 @@ final class ViewEnginePublishTest extends TestCase
             $results[] = [
                 'engine'             => $engine,
                 'first_render_ms'    => $v['first'],
+                'compile_ms'         => $v['compile'],
                 'base_mem'           => $v['base'],
                 'use1_mem'           => $v['use1'],
                 'iterations_per_run' => 100,
@@ -142,6 +143,7 @@ final class ViewEnginePublishTest extends TestCase
                 $bump = $i * 100;
                 $row['page']            = $page;
                 $row['first_render_ms'] = $row['first_render_ms'] + $bump;
+                $row['compile_ms']      = isset($row['compile_ms']) ? $row['compile_ms'] + $bump : null;
                 $row['mean_ms']         = $row['mean_ms'] + $bump;
                 $row['median_ms']       = $row['median_ms'] + $bump;
                 $row['min_ms']          = $row['min_ms'] + $bump;
@@ -252,7 +254,7 @@ final class ViewEnginePublishTest extends TestCase
         self::runGenerator($ds, $out, '');
 
         $md = (string) file_get_contents($out . '/view-engine.md');
-        preg_match_all('/\(svg\/view-engine\/([a-z-]+)\.svg\)/', $md, $m);
+        preg_match_all('/\(svg\/view-engine\/([a-z-]+)\.svg(?:\?v=[0-9a-f]+)?\)/', $md, $m);
         $referenced = $m[1];
         sort($referenced);
 
@@ -796,19 +798,16 @@ final class ViewEnginePublishTest extends TestCase
     }
 
     /**
-     * A single-page dataset renders BYTE-IDENTICALLY to the pre-page renderer.
+     * A single-page dataset keeps the UNPREFIXED chart names the consumer repos
+     * embed — the `?v=` stamp is a query string, not a name.
      *
      * The headline page's chart filenames are a published API: clarity-engine's
      * README and azera-framework's docs embed `render-time.svg` from the site's
      * `svg/view-engine/` directory, and this generator copies one of them into
      * each consumer repository at a path that repository has referenced for
-     * years. So teaching the renderer about pages must not rename or reword the
-     * single-page output — otherwise every published figure and every consumer
-     * image breaks at once, for a change that was supposed to be additive.
-     *
-     * A SHA-256 rather than a diff: the value of this test is that it FAILS when
-     * an invisible space or a reordered attribute changes, which is exactly the
-     * class of edit a page-aware refactor introduces.
+     * years. So a page-aware renderer must not rename or reword the single-page
+     * output — otherwise every published figure and every consumer image breaks
+     * at once, for a change that was supposed to be additive.
      */
     public function testASinglePageDatasetRendersTheUnprefixedCharts(): void
     {
@@ -829,7 +828,7 @@ final class ViewEnginePublishTest extends TestCase
             $svg,
             'a single-page dataset must keep the unprefixed chart names the consumer repos embed'
         );
-        self::assertStringContainsString('(svg/view-engine/render-time.svg)', $md);
+        self::assertStringContainsString('(svg/view-engine/render-time.svg?v=', $md);
         self::assertStringNotContainsString(
             'sample-render-time.svg',
             $md,
@@ -862,11 +861,11 @@ final class ViewEnginePublishTest extends TestCase
         $md = (string) file_get_contents($out . '/view-engine.md');
 
         // The headline keeps its unprefixed chart and its own figures.
-        self::assertStringContainsString('(svg/view-engine/render-time.svg)', $md);
+        self::assertStringContainsString('(svg/view-engine/render-time.svg?v=', $md);
         // The second page gets prefixed charts...
-        self::assertStringContainsString('(svg/view-engine/mixed-render-time.svg)', $md);
-        self::assertStringContainsString('(svg/view-engine/mixed-warm-cost.svg)', $md);
-        self::assertStringContainsString('(svg/view-engine/mixed-memory.svg)', $md);
+        self::assertStringContainsString('(svg/view-engine/mixed-render-time.svg?v=', $md);
+        self::assertStringContainsString('(svg/view-engine/mixed-warm-cost.svg?v=', $md);
+        self::assertStringContainsString('(svg/view-engine/mixed-memory.svg?v=', $md);
         // ...its own heading...
         self::assertStringContainsString('## Mixed', $md);
         // ...and its own table. The fixture's pages differ by 100 ms in every
@@ -875,12 +874,14 @@ final class ViewEnginePublishTest extends TestCase
         // not only in the table above it.
         $afterHeading = substr($md, (int) strpos($md, '## Mixed'));
         self::assertMatchesRegularExpression(
-            '/\|\s*Clarity\s*\|[^|]*\|\s*100\.8\d*\s*\|/',
+            '/\|\s*Clarity\s*\|[^|]*\|[^|]*\|\s*100\.8\d*\s*\|/',
             $afterHeading,
-            "the page's table must carry the page's OWN trimmed mean (0.78 + 100), not the headline's"
+            "the page's table must carry the page's OWN trimmed mean (0.78 + 100), not the headline's; "
+                . 'the extra cell between First render and the mean columns is the Compile column'
         );
 
-        // Two pages x three charts exist on disk: three unprefixed, three
+        // Two pages x three chart kinds exist on disk. Every kind is
+        // page-qualified for the second page, and no two may collide.
         $svg = [];
         foreach (glob($out . '/svg/view-engine/*.svg') ?: [] as $f) {
             $svg[] = basename($f);
@@ -896,8 +897,70 @@ final class ViewEnginePublishTest extends TestCase
                 'warm-cost.svg',
             ],
             $svg,
-            'a two-page run draws six chart files for two chart kinds, and no two may collide'
+            'a two-page run draws six chart files for three chart kinds, and no two may collide'
         );
+    }
+
+    /**
+     * Every embedded chart carries a `?v=` stamp derived from ITS OWN bytes.
+     *
+     * These SVGs are republished under paths that do not change, and every reader
+     * of the published documents caches an image by URL — GitHub through camo, a
+     * browser through its own cache. Without a stamp a re-measured chart lands at
+     * the address of the old one and the reader keeps seeing the previous run;
+     * this is the failure the homepage already fixed for its own charts.
+     *
+     * Three properties, each of which a plausible-looking implementation can get
+     * wrong:
+     *
+     *  - The stamp differs PER CHART. A single run-wide stamp (the dataset's
+     *    timestamp, or a release name) would bust every cache on every publish
+     *    even when one figure moved.
+     *  - It matches the bytes actually published. Read back from the rendered
+     *    page and compared against the file, so a stamp taken from a stale copy
+     *    or from the source directory rather than the destination is visible.
+     *  - It survives a re-render unchanged, and moves when the chart does.
+     */
+    public function testEveryEmbeddedChartCarriesAContentHashVersion(): void
+    {
+        $out = dirname(__DIR__) . '/temp/tmp-ve-version';
+        $ds  = self::datasetFile(dirname(__DIR__) . '/temp');
+
+        self::runGenerator($ds, $out, '');
+
+        $md    = (string) file_get_contents($out . '/view-engine.md');
+        $html  = (string) file_get_contents($out . '/view-engine.html');
+        $stamp = static function (string $file): string {
+            return substr(hash('sha256', (string) file_get_contents($file)), 0, 10);
+        };
+
+        preg_match_all('/\(svg\/view-engine\/([a-z-]+)\.svg\?v=([0-9a-f]+)\)/', $md, $m, PREG_SET_ORDER);
+        self::assertCount(3, $m, 'every chart the Markdown embeds must carry a version, and none may be bare');
+
+        $seen = [];
+        foreach ($m as [, $name, $version]) {
+            self::assertSame(
+                $stamp($out . '/svg/view-engine/' . $name . '.svg'),
+                $version,
+                "the version of {$name} must be the hash of the bytes published under it"
+            );
+            $seen[$version] = true;
+        }
+        self::assertCount(3, $seen, 'three different charts must not share one stamp');
+
+        // The HTML half embeds the same URLs, and must not fall back to a bare path.
+        preg_match_all('/<img src="svg\/view-engine\/([a-z-]+)\.svg\?v=([0-9a-f]+)"/', $html, $h, PREG_SET_ORDER);
+        self::assertCount(3, $h, 'the HTML figures must carry the same stamps as the Markdown');
+        foreach ($h as [, $name, $version]) {
+            self::assertSame($stamp($out . '/svg/view-engine/' . $name . '.svg'), $version);
+        }
+
+        // A re-render of the same dataset is deterministic: an unchanged chart
+        // keeps its stamp, so a publish that moved nothing does not discard a
+        // cache that was still correct.
+        $before = $md;
+        self::runGenerator($ds, $out, '');
+        self::assertSame($before, (string) file_get_contents($out . '/view-engine.md'));
     }
 
     /**
@@ -933,13 +996,13 @@ final class ViewEnginePublishTest extends TestCase
 
         $md  = (string) file_get_contents($sib . '/azera-framework/docs/03b-CLARITY-ENGINE.md');
         $img = 'images/benchmarks/view-engine/render-time.svg';
-        self::assertStringContainsString('](' . $img . ')', $md, 'the consumer keeps its historical image path');
+        self::assertStringContainsString('](' . $img . '?v=', $md, 'the consumer keeps its historical image path');
 
         // The region embeds NO second-page figure. The fixture's second page is
         // +100 ms, so a leak is arithmetically visible.
         self::assertStringNotContainsString('mixed-render-time', $md);
         self::assertDoesNotMatchRegularExpression(
-            '/\|\s*Clarity\s*\|[^|]*\|\s*100\./',
+            '/\|\s*Clarity\s*\|[^|]*\|[^|]*\|\s*100\./',
             $md,
             'the consumer region must not carry a second page\'s figures — it embeds the headline only'
         );
@@ -1188,15 +1251,22 @@ final class ViewEnginePublishTest extends TestCase
      * The README is hand-written prose that DESCRIBES its diagrams, and it embeds
      * the charts under `docs/images/benchmarks/` that `clarity-docs` publishes. So
      * the generator's involvement with it is exactly one step removed: it writes
-     * images the README chooses to reference, and never a byte of the Markdown.
-     * Splicing a region into a document this generator does not own is how a
-     * README stops being its author's — and the README's own text is where a
-     * project explains WHY the heavy page is the one worth showing.
+     * images the README chooses to reference, and never a sentence of the
+     * Markdown itself. Splicing a region into a document this generator does not
+     * own is how a README stops being its author's — and the README's own text is
+     * where a project explains WHY the heavy page is the one worth showing.
+     *
+     * ONE EXCEPTION, and it is a query string. The README's image URLs carry the
+     * `?v=` cache-buster, because GitHub's camo proxy otherwise serves the
+     * previous run's chart forever from an unchanged path. So the generator may
+     * restamp a chart URL the run actually published — and nothing else: a chart
+     * it did not publish keeps the bare URL it was written with, the prose is
+     * byte-identical, and no region marker appears.
      *
      * Asserted by publishing EVERY target at a scratch tree that has a README, so
      * a future target cannot quietly acquire the file.
      */
-    public function testNoTargetTouchesClaritysReadme(): void
+    public function testNoTargetWritesProseIntoClaritysReadme(): void
     {
         $sib = self::scratchTree();
         $ds  = self::twoPageDatasetFile(dirname(__DIR__) . '/temp');
@@ -1215,25 +1285,57 @@ final class ViewEnginePublishTest extends TestCase
         }
 
         $readme = $sib . '/clarity-engine/README.md';
-        $before = (string) file_get_contents($readme);
+        // A README shaped like clarity-engine's: one published chart, one chart
+        // nothing publishes, and prose that must survive untouched.
+        $before = "# Clarity\n\nHand-written intro that must not move.\n\n"
+            . "![Per-render time](docs/images/benchmarks/mixed-render-time.svg)\n\n"
+            . "A sentence between the two charts.\n\n"
+            . "![Gone](docs/images/benchmarks/removed-chart.svg)\n";
+        file_put_contents($readme, $before);
 
         foreach (['framework', 'clarity-docs'] as $target) {
             $log = vePublish($target, $rows, $env, [], $out . '/svg/view-engine', '', $sib, $byPage);
-            // The README is what must go untouched, NOT the log's silence about
-            // splicing in general: `clarity-docs` splices into its own page
-            // (08-benchmark.md) and legitimately says so on a re-publish.
             self::assertSame(
                 [],
-                array_filter($log, static fn(string $l): bool => str_contains($l, 'README')),
-                "the '{$target}' log must not claim to have written clarity-engine's README"
+                array_filter($log, static fn(string $l): bool => str_contains($l, 'spliced')
+                    && str_contains($l, 'README')),
+                "the '{$target}' log must not claim to have spliced clarity-engine's README"
             );
         }
 
+        $after = (string) file_get_contents($readme);
+
+        // No generated region, and the prose is exactly as written.
+        self::assertStringNotContainsString('<!-- view-engine:', $after, 'the README is not a publication surface');
         self::assertSame(
-            $before,
-            (string) file_get_contents($readme),
-            'the README is hand-written: no target may edit a byte of it'
+            str_replace('](docs/images/benchmarks/mixed-render-time.svg)', '](' . 'docs/images/benchmarks/mixed-render-time.svg?STAMP)', $before),
+            (string) preg_replace('/\]\(docs\/images\/benchmarks\/mixed-render-time\.svg\?v=[0-9a-f]+\)/', '](docs/images/benchmarks/mixed-render-time.svg?STAMP)', $after),
+            'only the version query may change; every other byte of the README belongs to its author'
         );
+
+        // The PUBLISHED chart is stamped, from the bytes actually written.
+        $version = substr(hash('sha256', (string) file_get_contents(
+            $sib . '/clarity-engine/docs/images/benchmarks/mixed-render-time.svg'
+        )), 0, 10);
+        self::assertStringContainsString(
+            '](docs/images/benchmarks/mixed-render-time.svg?v=' . $version . ')',
+            $after,
+            'the README must point at the chart this publish wrote, not at a cached copy of the old one'
+        );
+
+        // A chart this run did NOT publish is left BARE: it is dead either way,
+        // and stamping it would dress a stale link up as current.
+        self::assertStringContainsString(
+            '](docs/images/benchmarks/removed-chart.svg)',
+            $after,
+            'an unpublished chart must keep the URL it was written with'
+        );
+
+        // Idempotent: a second publish does not churn the file.
+        foreach (['framework', 'clarity-docs'] as $target) {
+            vePublish($target, $rows, $env, [], $out . '/svg/view-engine', '', $sib, $byPage);
+        }
+        self::assertSame($after, (string) file_get_contents($readme), 'a re-publish must not rewrite the README');
     }
 
     /** A dataset without an envelope is refused, not rendered. */

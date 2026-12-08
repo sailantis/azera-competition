@@ -109,6 +109,11 @@ final class FrameworkDocsLinkTest extends TestCase
      * GitHub. Directory targets (`api/`) are accepted when the directory exists,
      * since GitHub serves a README from one.
      *
+     * A QUERY STRING is not part of the path. This benchmark's charts carry a
+     * `?v=<content hash>` cache-buster, and GitHub serves the image without it,
+     * so `render-time.svg?v=4668a3540e` must resolve as `render-time.svg` —
+     * otherwise adding the stamp would read as breaking every chart link.
+     *
      * Resolution is relative to the FILE, not the repository root — that is how
      * a Markdown link works, and getting it wrong made `docs/README.md`'s own
      * links (`00-GETTING-STARTED.md`) look dead while they are correct.
@@ -128,8 +133,11 @@ final class FrameworkDocsLinkTest extends TestCase
                     continue;
                 }
                 // Strip an in-page anchor: `README.md#benchmarks` checks
-                // `README.md`.
+                // `README.md` — and a cache-busting query, which GitHub ignores
+                // when serving the image: `render-time.svg?v=abc` checks
+                // `render-time.svg`.
                 $path = explode('#', $target)[0];
+                $path = explode('?', $path)[0];
                 if ($path === '') {
                     continue;
                 }

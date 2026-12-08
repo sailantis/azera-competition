@@ -592,6 +592,79 @@ function veChartKey(string $chart, ?string $page): string
     return $page === null ? $chart : $page . '-' . $chart;
 }
 
+/**
+ * The `?v=` stamp that makes a chart URL unique per version of its content.
+ *
+ * A chart is REPUBLISHED under a path that has not changed — `render-time.svg`
+ * in the framework's design doc, `mixed-render-time.svg` in clarity-engine's
+ * README — and every place these documents are read caches an image by URL:
+ * GitHub through its camo proxy, a browser through its own cache. A re-measured
+ * figure therefore landed at the same address as the old one and the reader kept
+ * seeing the previous run.
+ *
+ * A CONTENT HASH, not a release number and not a timestamp. A timestamp changes
+ * on every publish even when nothing moved, which discards a cache that was
+ * still correct and makes the generated documents non-deterministic; a release
+ * number has to be supplied by hand and will be forgotten. The hash moves
+ * exactly when the bytes move, so a re-measure that changes a figure busts the
+ * cache and a re-render that does not leaves it alone.
+ */
+function veChartVersion(string $svg): string
+{
+    return substr(hash('sha256', $svg), 0, 10);
+}
+
+/**
+ * Rewrite the version stamp on the chart URLs of a HAND-WRITTEN document.
+ *
+ * Some consumers embed these charts from prose this generator does not own —
+ * clarity-engine's README is the one, and its images sit in the same directory
+ * the `clarity-docs` target publishes. A bare URL there is cached forever by
+ * GitHub's camo proxy, so a re-measured chart would keep showing the previous
+ * figure on the project's front page.
+ *
+ * NARROW BY CONSTRUCTION, because the owner of that file is its author. Only a
+ * Markdown image target under `$prefix` whose file name this run actually
+ * published is touched, and only its QUERY STRING: the path, the alt text, the
+ * prose and the order all survive byte for byte. A reference to a chart this run
+ * did not publish is left exactly as written — it is dead either way, and
+ * stamping it would dress a stale link up as current.
+ *
+ * Idempotent: a body already carrying the right stamp comes back unchanged, so
+ * re-running a publish cannot churn the file.
+ *
+ * @param array<string,string> $versions chart file name => version stamp
+ */
+function veStampChartUrls(string $body, array $versions, string $prefix): string
+{
+    return (string) preg_replace_callback(
+        '/\]\(' . preg_quote($prefix, '/') . '([A-Za-z0-9._-]+\.svg)(?:\?v=[0-9a-f]+)?\)/',
+        static fn(array $m): string => '](' . $prefix . $m[1]
+            . (isset($versions[$m[1]]) ? '?v=' . $versions[$m[1]] : '') . ')',
+        $body
+    );
+}
+
+/**
+ * A chart's URL: `<dir>/<file>` plus its version stamp when one is known.
+ *
+ * `$versions` is keyed by the chart's FILE NAME, and holds both the name a chart
+ * carries in the generated page's own directory and the name it is copied to in
+ * a consumer repository — a chart published as `render-time.svg` to one docs tree
+ * and `sample-render-time.svg` to another is stamped from the same drawn bytes,
+ * so one map serves both. A name the map does not know yields the bare path
+ * rather than an empty stamp, so a caller rendering a chart outside a publish
+ * still produces a working link.
+ *
+ * @param array<string,string> $versions chart file name => version stamp
+ */
+function veChartSrc(string $dir, string $file, array $versions): string
+{
+    $version = $versions[$file] ?? '';
+
+    return $dir . '/' . $file . ($version === '' ? '' : '?v=' . $version);
+}
+
 // -----------------------------------------------------------------------------
 // Provenance strings (dataset-derived, never typed by hand)
 // -----------------------------------------------------------------------------
@@ -1004,8 +1077,8 @@ function veMemoryChart(array $rows, array $env, string $dir, ?string $page = nul
 function veTable(array $rows): string
 {
     $l = [];
-    $l[] = '| Engine | First render (ms) | Mean (ms) | Median (ms) | Min (ms) | p95 (ms) | Retained (MB) | Peak (MB) |';
-    $l[] = '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |';
+    $l[] = '| Engine | First render (ms) | Compile (ms) | Mean (ms) | Median (ms) | Min (ms) | p95 (ms) | Retained (MB) | Peak (MB) |';
+    $l[] = '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |';
 
     // Ordered by the same key the headline chart draws: the median, fastest
     // first. A table in a different order than the chart beside it makes the
@@ -1020,9 +1093,14 @@ function veTable(array $rows): string
         $retained = veNum($row, 'retained_mem');
         $peak     = veNum($row, 'peak_mem');
 
+        // Blank, never 0, when an engine has no compile step: a 0 would read as
+        // "compiles instantaneously" instead of "not applicable".
+        $compile  = veNum($row, 'compile_ms');
+
         $cells = [
             veEngineLabel($engine),
             veFmt(veNum($row, 'first_render_ms')),
+            $compile !== null ? veFmt($compile) : '—',
             veFmt(veNum($row, 'mean_ms')),
             veFmt(veNum($row, 'median_ms')),
             veFmt(veNum($row, 'min_ms')),
@@ -1098,9 +1176,10 @@ function veChartCaptions(array $env, bool $withPage = false, string $page = ''):
         ],
         'warm-cost' => [
             'First render (fresh process, cold template cache)' . $suffix,
-            'The one-off cost of the first request after a deploy: engine boot, template compile, cache '
-                . 'write and one render. Measured once per engine, each in its own fresh process; OPcache is '
-                . 'on but its CLI segment is per-process, so the engine source is compiled there too.',
+            'The one-off cost of the first request after a deploy, for THIS template: engine boot, the '
+                . 'framework’s own wiring, compile, cache write and one render. Each engine’s own runtime '
+                . 'classes are loaded before the clock starts, because that cost is once per process and '
+                . 'belongs to no page.',
         ],
         'memory' => [
             'Memory per run' . $suffix,
@@ -1141,8 +1220,9 @@ function veChartKind(string $key): string
  *
  * @param list<string> $charts chart keys OF THE PRIMARY PAGE
  * @param array<string,array{charts:list<string>,rows:list<array<string,mixed>>}> $extra
+ * @param array<string,string> $versions chart file name => version stamp
  */
-function veMarkdown(array $rows, array $env, array $charts, array $extra = []): string
+function veMarkdown(array $rows, array $env, array $charts, array $extra = [], array $versions = []): string
 {
     $l = [];
     $l[] = '# Template engine benchmark';
@@ -1187,7 +1267,7 @@ function veMarkdown(array $rows, array $env, array $charts, array $extra = []): 
     if (in_array('render-time', $charts, true)) {
         $l[] = '## Time per render';
         $l[] = '';
-        $l[] = '![Render time per page](svg/view-engine/render-time.svg)';
+        $l[] = '![Render time per page](' . veChartSrc('svg/view-engine', 'render-time.svg', $versions) . ')';
         $l[] = '';
         $l[] = 'Dot: median render · caps: fastest observation and p95 · multiplier: median ÷ the fastest median.';
         $l[] = '';
@@ -1196,19 +1276,21 @@ function veMarkdown(array $rows, array $env, array $charts, array $extra = []): 
     if (in_array('warm-cost', $charts, true)) {
         $l[] = '## First render';
         $l[] = '';
-        $l[] = '![First render](svg/view-engine/warm-cost.svg)';
+        $l[] = '![First render](' . veChartSrc('svg/view-engine', 'warm-cost.svg', $versions) . ')';
         $l[] = '';
-        $l[] = 'The first request after a deploy: engine classes load, the template compiles, the cache is '
-            . 'written, the page renders once. Measured once per engine, each in its own fresh process; '
-            . 'OPcache is on but its CLI segment is per-process, so the engine source is compiled there too. '
-            . '`native` has no compile step, so it leads; engines that compile pay this once per deploy only.';
+        $l[] = 'The first request after a deploy: the framework wires itself up, the template compiles, the '
+            . 'cache is written, the page renders once. The engine\'s own runtime classes are loaded before the '
+            . 'clock starts, because that cost is once per process and belongs to no page. Measured once per '
+            . 'engine, each in its own fresh process; OPcache is on but its CLI segment is per-process, so the '
+            . 'engine source is compiled there too. `native` has no compile step, so it leads; engines that '
+            . 'compile pay this once per deploy only.';
         $l[] = '';
     }
 
     if (in_array('memory', $charts, true)) {
         $l[] = '## Memory per run';
         $l[] = '';
-        $l[] = '![Memory per run](svg/view-engine/memory.svg)';
+        $l[] = '![Memory per run](' . veChartSrc('svg/view-engine', 'memory.svg', $versions) . ')';
         $l[] = '';
         $l[] = veMemoryNote($env) . ' One fresh process per engine, so no reading inherits another\'s '
             . 'footprint. Rows are sorted by the dot, lightest first.';
@@ -1251,7 +1333,7 @@ function veMarkdown(array $rows, array $env, array $charts, array $extra = []): 
                 $caption = veChartCaptions($env, true, $page)[$kind] ?? [$key, ''];
                 $l[] = '### ' . $caption[0];
                 $l[] = '';
-                $l[] = '![' . $caption[0] . '](' . 'svg/view-engine/' . $key . '.svg)';
+                $l[] = '![' . $caption[0] . '](' . veChartSrc('svg/view-engine', $key . '.svg', $versions) . ')';
                 $l[] = '';
             }
         }
@@ -1259,10 +1341,8 @@ function veMarkdown(array $rows, array $env, array $charts, array $extra = []): 
         $l[] = '';
     }
 
-    $l[] = '### What the columns are';
-    $l[] = '';
     $l[] = '- **First render** — the first request after a deploy, in a fresh process per engine: boot, '
-        . 'compile, cache write, one render. The template cache is cold.';
+        . 'framework wiring, compile, cache write, one render. The template cache is cold.';
     $l[] = '- **Mean / Median / Min / p95** — over every individual render across all runs.';
     $l[] = '- **Retained** — heap still held after a whole run, after a gc pass, in a fresh process.';
     $l[] = '- **Peak** — the same run\'s high-water mark, where the first compile\'s transient allocation lives. '
@@ -1298,12 +1378,13 @@ function veMarkdown(array $rows, array $env, array $charts, array $extra = []): 
  *
  * @param list<string> $charts chart keys OF THE PRIMARY PAGE
  * @param array<string,array{charts:list<string>,rows:list<array<string,mixed>>}> $extra
+ * @param array<string,string> $versions chart file name => version stamp
  */
-function veHtml(array $rows, array $env, array $charts, array $extra = []): string
+function veHtml(array $rows, array $env, array $charts, array $extra = [], array $versions = []): string
 {
     $esc = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
 
-    $figures = veFigures($charts, $env, $esc);
+    $figures = veFigures($charts, $env, $esc, '', $versions);
 
     // The table is rendered from the same rows, so it is emitted as HTML rather
     // than by converting Markdown — one source, two renderings.
@@ -1361,7 +1442,7 @@ function veHtml(array $rows, array $env, array $charts, array $extra = []): stri
             $esc($page),
             $esc(vePageLabel($page)),
             $esc($note),
-            veFigures($section['charts'], $env, $esc, $page),
+            veFigures($section['charts'], $env, $esc, $page, $versions),
             $thead,
             veTableRows($section['rows'], $esc)
         );
@@ -1427,8 +1508,11 @@ HTML;
  * so a multi-page document can caption each figure with the page it measured.
  * `$env` reaches the notes through veChartCaptions(), which quotes the dataset's
  * own memory basis.
+ *
+ * @param list<string> $keys
+ * @param array<string,string> $versions chart file name => version stamp
  */
-function veFigures(array $keys, array $env, callable $esc, string $page = ''): string
+function veFigures(array $keys, array $env, callable $esc, string $page = '', array $versions = []): string
 {
     $captions = veChartCaptions($env, $page !== '', $page);
     $out      = '';
@@ -1452,9 +1536,9 @@ function veFigures(array $keys, array $env, callable $esc, string $page = ''): s
             // `_..._` rule would turn the middle of one into `<em>per</em>` — the
             // exact defect that shipped once in the env block.
             $out .= sprintf(
-                "<figure>\n  <figcaption>%s</figcaption>\n  <img src=\"svg/view-engine/%s.svg\" alt=\"%s\">\n  <p class=\"note\">%s</p>\n</figure>\n",
+                "<figure>\n  <figcaption>%s</figcaption>\n  <img src=\"%s\" alt=\"%s\">\n  <p class=\"note\">%s</p>\n</figure>\n",
                 $esc($caption),
-                $esc($key),
+                $esc(veChartSrc('svg/view-engine', $key . '.svg', $versions)),
                 $esc($caption),
                 $esc($note)
             );
@@ -1467,7 +1551,7 @@ function veFigures(array $keys, array $env, callable $esc, string $page = ''): s
 /** The result table's header row. */
 function veTableHead(): string
 {
-    return '<tr><th>Engine</th><th>First render (ms)</th><th>Mean (ms)</th><th>Median (ms)</th>'
+    return '<tr><th>Engine</th><th>First render (ms)</th><th>Compile (ms)</th><th>Mean (ms)</th><th>Median (ms)</th>'
         . '<th>Min (ms)</th><th>p95 (ms)</th><th>Retained (MB)</th><th>Peak (MB)</th></tr>';
 }
 
@@ -1489,11 +1573,14 @@ function veTableRows(array $rows, callable $esc): string
         $engine   = (string) $row['engine'];
         $retained = veNum($row, 'retained_mem');
         $peak     = veNum($row, 'peak_mem');
+        // A dash, never 0, when the engine has no compile step.
+        $compile  = veNum($row, 'compile_ms');
         $out .= sprintf(
-            "<tr><th scope=\"row\"><span class=\"dot\" style=\"--c:%s\"></span>%s</th><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>\n",
+            "<tr><th scope=\"row\"><span class=\"dot\" style=\"--c:%s\"></span>%s</th><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>\n",
             $esc(veEngineColor($engine)),
             $esc(veEngineLabel($engine)),
             veFmt(veNum($row, 'first_render_ms')),
+            $compile !== null ? veFmt($compile) : '—',
             veFmt(veNum($row, 'mean_ms')),
             veFmt(veNum($row, 'median_ms')),
             veFmt(veNum($row, 'min_ms')),
@@ -1649,6 +1736,15 @@ function vePublish(string $target, array $rows, array $env, array $charts, strin
     // any more (the `clarity` target, which was the last one, is retired — see
     // the docblock above), so "may only be wholesale where we own it" is now a
     // property of the table rather than a rule a target has to remember.
+    //
+    // `stamp` is the one thing a target may do to a file it does NOT own, and it
+    // is deliberately the smallest possible thing: rewrite the `?v=` query on the
+    // chart URLs it already points at, so a reader of a hand-written page is not
+    // served a cached copy of the previous run. The path, alt text, prose and
+    // order are untouched, and a chart this run did not publish is left alone.
+    // Only `clarity-docs` uses it, for clarity-engine's README, because that is
+    // the only hand-written document that embeds charts from a directory this
+    // generator publishes.
     $targets = [
         'framework' => [
             'dir'    => $root . '/azera-framework/docs/images/benchmarks/view-engine',
@@ -1657,10 +1753,12 @@ function vePublish(string $target, array $rows, array $env, array $charts, strin
             'file'   => ['render-time' => 'render-time.svg'],
             'shapes' => ['sample'],
             'kinds'  => ['render-time'],
-            'region' => static fn(array $shapes, array $e): string => veConsumerRegion(
+            'region' => static fn(array $shapes, array $e, array $versions): string => veConsumerRegion(
                 reset($shapes),
                 $e,
-                'images/benchmarks/view-engine/render-time.svg'
+                'images/benchmarks/view-engine/render-time.svg',
+                $versions,
+                'render-time.svg'
             ),
         ],
         'clarity-docs' => [
@@ -1691,7 +1789,13 @@ function vePublish(string $target, array $rows, array $env, array $charts, strin
             // publish. `framework` splices a region into a document it does not
             // own, which is the only other shape a target can take.
             'page'   => true,
-            'region' => static fn(array $shapes, array $e): string => veShapesRegion($shapes, $e),
+            'region' => static fn(array $shapes, array $e, array $versions): string => veShapesRegion($shapes, $e, $versions),
+            // A HAND-WRITTEN document in the same repository embeds charts from
+            // this target's directory, so its URLs are stamped too. Only the
+            // query string changes — see veStampChartUrls().
+            'stamp'  => [
+                $root . '/clarity-engine/README.md' => 'docs/images/benchmarks/',
+            ],
         ],
     ];
 
@@ -1771,6 +1875,10 @@ function vePublish(string $target, array $rows, array $env, array $charts, strin
     $kinds    = $t['kinds'] === 'all' ? veChartOrder() : $t['kinds'];
 
     $copied = 0;
+    // The version stamp of every chart this publish writes, keyed by the name it
+    // is written AS. Taken from the bytes copied rather than from the dataset, so
+    // the URL moves exactly when the file a reader fetches moves.
+    $versions = [];
     foreach (array_keys($shapes) as $page) {
         foreach ($kinds as $kind) {
             $from = $svgDir . '/' . ($page === $headline ? $kind : $page . '-' . $kind) . '.svg';
@@ -1781,12 +1889,30 @@ function vePublish(string $target, array $rows, array $env, array $charts, strin
             // embed by a stable path), otherwise the page-prefixed name.
             $to = $t['file'][$kind] ?? $page . '-' . $kind . '.svg';
             copy($from, $dir . '/' . $to);
+            $versions[$to] = veChartVersion((string) file_get_contents($dir . '/' . $to));
             $copied++;
         }
     }
     $log[] = $copied === 1 ? 'copied 1 chart' : "copied {$copied} charts";
 
-    $regionText = ($t['region'])($shapes, $env);
+    // HAND-WRITTEN documents in the same repository that embed these charts get
+    // their URLs restamped. Done BEFORE the region work (and before the early
+    // return for a page that does not exist yet), because it is independent of
+    // both: the file is prose this generator does not own, and its charts were
+    // just rewritten whether or not the Markdown below it changes.
+    foreach ($t['stamp'] ?? [] as $stampFile => $stampPrefix) {
+        if (!is_file($stampFile)) {
+            continue;
+        }
+        $handWritten = (string) file_get_contents($stampFile);
+        $restamped   = veStampChartUrls($handWritten, $versions, $stampPrefix);
+        if ($restamped !== $handWritten) {
+            file_put_contents($stampFile, $restamped);
+        }
+        $log[] = ($restamped === $handWritten ? 'unchanged ' : 'restamped ') . basename($stampFile);
+    }
+
+    $regionText = ($t['region'])($shapes, $env, $versions);
 
     // A target that OWNS its page does not exist yet on its first publish.
     // Writing it whole is the point of such a target: unlike a README there is
@@ -1826,14 +1952,23 @@ function vePublish(string $target, array $rows, array $env, array $charts, strin
  * The published-site URL is offered as well as the in-repository link: it is true
  * for every target and needs no per-repository knowledge, so a reader whose copy
  * of the docs is a release tarball still has somewhere to go.
+ *
+ * `$imageFile` names the chart IN THE TARGET'S OWN DIRECTORY, which is what the
+ * version map is keyed by: one target keeps the historical `render-time.svg` and
+ * another writes `sample-render-time.svg`, and both are stamped from the same
+ * drawn bytes. An empty name yields the bare path — a caller that only wants the
+ * region's text does not have to supply a map.
+ *
+ * @param array<string,string> $versions chart file name => version stamp
  */
-function veConsumerRegion(array $rows, array $env, string $imagePath): string
+function veConsumerRegion(array $rows, array $env, string $imagePath, array $versions = [], string $imageFile = ''): string
 {
     $l = [];
     $l[] = 'Clarity is measured against other PHP template engines rendering the same page, on the same '
         . 'machine and PHP build. The chart and the table below are generated from the run\'s own JSON.';
     $l[] = '';
-    $l[] = '![Template engine benchmark](' . $imagePath . ')';
+    $l[] = '![Template engine benchmark](' . $imagePath
+        . (($versions[$imageFile] ?? '') === '' ? '' : '?v=' . $versions[$imageFile]) . ')';
     $l[] = '';
     $l[] = 'Rows are ordered by median, fastest first. A difference of a few percent is a tie — it is '
         . 'within a single engine\'s own run-to-run spread.';
@@ -1863,8 +1998,9 @@ function veConsumerRegion(array $rows, array $env, string $imagePath): string
  * published page, and enforced by tests/ViewEngineProseTest.php.
  *
  * @param array<string,list<array<string,mixed>>> $shapes page => that shape's rows
+ * @param array<string,string> $versions chart file name => version stamp
  */
-function veShapesRegion(array $shapes, array $env): string
+function veShapesRegion(array $shapes, array $env, array $versions = []): string
 {
     $l = [];
     $l[] = 'Every engine renders the same template shape, in the same session — a difference between two '
@@ -1893,9 +2029,10 @@ function veShapesRegion(array $shapes, array $env): string
             ],
             'warm-cost' => [
                 'First render — ' . $label,
-                'The one-off cost of the first request after a deploy: engine boot, template compile, cache '
-                    . 'write and one render. Measured once per engine, each in its own fresh process; '
-                    . 'OPcache is on but its CLI segment is per-process, so the engine source is compiled there too.',
+                'The one-off cost of the first request after a deploy, for THIS template: engine boot, the '
+                    . 'framework’s own wiring, compile, cache write and one render. Each engine’s own runtime '
+                    . 'classes are loaded before the clock starts, because that cost is once per process and '
+                    . 'belongs to no page.',
             ],
             'memory' => [
                 'Memory per run — ' . $label,
@@ -1906,7 +2043,7 @@ function veShapesRegion(array $shapes, array $env): string
             [$caption, $note] = $captions[$kind];
             $l[] = '### ' . $caption;
             $l[] = '';
-            $l[] = '![' . $caption . '](images/benchmarks/' . $page . '-' . $kind . '.svg)';
+            $l[] = '![' . $caption . '](' . veChartSrc('images/benchmarks', $page . '-' . $kind . '.svg', $versions) . ')';
             $l[] = '';
             $l[] = $note;
             $l[] = '';
@@ -1923,7 +2060,10 @@ function veShapesRegion(array $shapes, array $env): string
     $l[] = '## What the columns are';
     $l[] = '';
     $l[] = '- **First render** — the first request after a deploy, in a fresh process per engine: boot, '
-        . 'compile, cache write, one render. The template cache is cold.';
+        . 'framework wiring, compile, cache write, one render. The template cache is cold.';
+    $l[] = '- **Compile** — the compile alone, in a warm process after one untimed warm-up render, over '
+        . 'several genuine compiles of identical content at different paths. Blank for `native` and '
+        . '`plates`, which have no compile step.';
     $l[] = '- **Mean / Median / Min / p95** — over every individual render across all runs.';
     $l[] = '- **Retained** — heap still held after a whole run, after a gc pass, in a fresh process.';
     $l[] = '- **Peak** — the same run\'s high-water mark, where the first compile\'s transient allocation lives. '
@@ -2105,9 +2245,26 @@ foreach ($extraPages as $page) {
     echo "  page '{$page}': " . count($extra[$page]['charts']) . " charts\n";
 }
 
-$mdBody = veMarkdown($primaryRows, $env, $charts, $extra);
+// The `?v=` stamp of every chart this run drew, keyed by its file name. Derived
+// from the written bytes rather than from the dataset, so the URL moves exactly
+// when the file a reader fetches moves — and only then.
+$versions = [];
+$written  = $charts;
+foreach ($extra as $section) {
+    foreach ($section['charts'] as $key) {
+        $written[] = $key;
+    }
+}
+foreach ($written as $key) {
+    $file = $svgDir . '/' . $key . '.svg';
+    if (is_file($file)) {
+        $versions[$key . '.svg'] = veChartVersion((string) file_get_contents($file));
+    }
+}
+
+$mdBody = veMarkdown($primaryRows, $env, $charts, $extra, $versions);
 file_put_contents($outDir . '/view-engine.md', $mdBody);
-file_put_contents($outDir . '/view-engine.html', veHtml($primaryRows, $env, $charts, $extra));
+file_put_contents($outDir . '/view-engine.html', veHtml($primaryRows, $env, $charts, $extra, $versions));
 
 // The dataset is copied beside the page it describes, so a published figure can
 // be traced to the exact file it came from without leaving the site.
