@@ -98,6 +98,90 @@ function frameworkVersions(string $root): array
 }
 
 /**
+ * The TEMPLATE ENGINE Azera runs on, with its build identity.
+ *
+ * WHY AZERA'S OWN ENTRY IS NOT ENOUGH
+ *
+ * `env.frameworks.azera.ref` names the framework checkout, and every published
+ * page states it. But an Azera request that renders a template (including `GET /`)
+ * executes Clarity's compiler and cache, and Clarity is a SEPARATE path
+ * repository that the launcher syncs independently. On 2026-12-02 the two runs
+ * behind the 0.176 ms and 0.190 ms `GET /` rows both stamped `azera v0.7.0`,
+ * while the template cache on the VM held two compiler generations
+ * (`compilerVersion` 33 with the APCu pointer cache and 36 without) — so the
+ * dataset could not distinguish the two measurements by any field in it. A
+ * provenance block that names one of two shipped trees is the defect this
+ * function closes, not a nicety.
+ *
+ * The shape mirrors a `frameworks` entry (`version` + `ref`) so a renderer can
+ * treat it the same way. The `ref` is the build identity and wins over the
+ * version, because Clarity is consumed as a path repository that declares no
+ * version field at all.
+ *
+ * @return array<string,array{version:?string,ref:?string}>
+ */
+function azeraDependencies(string $root): array
+{
+    $vendored = $root . '/vendor/sailantis/clarity-engine';
+    $sibling  = dirname($root) . '/clarity-engine';
+    // Prefer the tree composer resolved into (what RAN); fall back to the
+    // sibling checkout only for a vendor-less tree rendering an old dataset.
+    $dir = is_dir($vendored) ? $vendored : $sibling;
+
+    $installed = installedVersions($root);
+    $version   = normaliseVersion($installed['sailantis/clarity-engine'] ?? null)
+        ?? declaredVersion($dir . '/composer.json');
+
+    return [
+        'clarity' => [
+            'version' => $version,
+            'ref'     => clarityEngineRef($dir),
+        ],
+    ];
+}
+
+if (!function_exists('clarityEngineRef')) {
+    /**
+     * Git ref of the clarity-engine build that was measured, or null.
+     *
+     * The same two-source rule as azeraFrameworkRef(), and for the same reason:
+     * `.git` is excluded from the VM sync, so the host that tars the tree is the
+     * only party that knows which commit shipped. It states it in
+     * CLARITY_ENGINE_REF and that answer is authoritative; a `.git` beside the
+     * measured source is a stale leftover and is only a local-checkout fallback.
+     *
+     * `describe --tags --always --match 'v*'` rather than `rev-parse --short`:
+     * the tag distance (`v0.7.0-1-g95e2339`) is what makes the ref comparable to
+     * a release, and it is the form the view-engine dataset already publishes.
+     */
+    function clarityEngineRef(string $dir): ?string
+    {
+        $declared = getenv('CLARITY_ENGINE_REF');
+        if (is_string($declared) && $declared !== '') {
+            return $declared;
+        }
+
+        if (!is_dir($dir . '/.git') && !is_file($dir . '/.git')) {
+            return null;
+        }
+
+        $null = DIRECTORY_SEPARATOR === '\\' ? '2>NUL' : '2>/dev/null';
+        $out  = [];
+        $rc   = 0;
+        @exec(sprintf(
+            'git -C %s describe --tags --always --match %s %s',
+            escapeshellarg($dir),
+            escapeshellarg('v*'),
+            $null
+        ), $out, $rc);
+
+        return $rc === 0 && isset($out[0]) && trim((string) $out[0]) !== ''
+            ? trim((string) $out[0])
+            : null;
+    }
+}
+
+/**
  * Normalise a Composer version for display.
  *
  * Composer writes a leading `v` for the packages that tag with one

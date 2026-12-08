@@ -584,6 +584,73 @@ final class OpcacheProvenanceTest extends TestCase
     }
 
     /**
+     * The ENGINE has the final say, not the ini file.
+     *
+     * `ini_get('opcache.jit')` reports what was CONFIGURED and keeps saying
+     * `tracing` on an interpreter where no JIT exists at all -- verified with
+     * `php -n -d opcache.jit=tracing -r 'echo ini_get("opcache.jit");'`, and with
+     * a JIT buffer forced to 0, which makes the engine decline to compile while
+     * the mode still reads `tracing`. A stamp derived from ini alone can
+     * therefore publish an accelerator that never ran: the same defect shape as
+     * a version string naming code that never executed.
+     *
+     * The probe now asks `opcache_get_status()['jit']['enabled']` and reports it
+     * as the third field. A `false` there overrides a perfectly plausible mode
+     * and buffer, because it is an observation rather than an inference.
+     */
+    public function testTheEngineVerdictOverridesTheConfiguredMode(): void
+    {
+        // Configured correctly, engine says it never ran -> must be off.
+        $declined = deploymentJit(static fn(string $c): string => 'tracing/64M/false', 'php');
+        self::assertFalse(
+            $declined['opcache_jit_enabled'],
+            'opcache.jit=tracing with the engine reporting enabled=false must not stamp as enabled'
+        );
+        // The configuration is still reported, so the page can show both halves.
+        self::assertSame('tracing', $declined['opcache_jit']);
+        self::assertSame('64M', $declined['opcache_jit_buffer_size']);
+
+        // Engine confirms -> on.
+        $ran = deploymentJit(static fn(string $c): string => 'tracing/64M/true', 'php');
+        self::assertTrue($ran['opcache_jit_enabled']);
+
+        // "Could not ask the engine" is not "off": fall back to the config rule
+        // rather than inventing a negative observation.
+        $unasked = deploymentJit(static fn(string $c): string => 'tracing/64M', 'php');
+        self::assertTrue($unasked['opcache_jit_enabled'], 'a missing engine verdict falls back to the configuration');
+    }
+
+    /**
+     * The probe must not put `$` variables inside double quotes.
+     *
+     * The first version of this probe was `-r "..."`, and the shell expands `$`
+     * inside double quotes -- so `$m`, `$b` and `$s` became empty strings, PHP
+     * failed to parse, and the stamp silently degraded to "no JIT data" instead
+     * of reporting the fault. Asserted on the source because the failure is
+     * invisible at runtime: the run completes and publishes a dataset that
+     * simply omits the JIT clause.
+     */
+    public function testTheJitProbeIsShellQuotedNotDoubleQuoted(): void
+    {
+        $lib = (string) file_get_contents(dirname(__DIR__) . '/scripts/deploy-lib.php');
+        $start = strpos($lib, 'function deploymentJit(');
+        self::assertNotFalse($start, 'deploymentJit is missing');
+        $body = substr($lib, $start, strpos($lib, "\n}", $start) - $start);
+
+        self::assertStringContainsString(
+            "escapeshellarg(\$code)",
+            $body,
+            'the probe payload carries $ variables, so it must be escapeshellarg\'d rather than '
+                . 'wrapped in literal double quotes the shell would expand'
+        );
+        self::assertStringContainsString(
+            'opcache_get_status',
+            $body,
+            'the probe must ask the engine, not only the ini'
+        );
+    }
+
+    /**
      * The view-engine harness states its JIT setting too.
      *
      * The template-engine comparison ran for three releases without recording

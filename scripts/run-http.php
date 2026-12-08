@@ -422,6 +422,16 @@ $results = [
         // environment in which none of the six measured things had an identity.
         // Also stamped on the CLI side (run.php) through the same helper.
         'frameworks' => frameworkVersions($root),
+        // Azera's TEMPLATE ENGINE, named separately because it is a second
+        // path repository that ships independently. Every rendering row --
+        // including `GET /` -- executes it, and two runs that stamp the same
+        // `frameworks.azera.ref` can still have run different Clarity builds
+        // (2026-12-02: compilerVersion 33 with the APCu pointer cache vs 36
+        // without, in the two datasets behind 0.176 ms and 0.190 ms). Without
+        // this key nothing in the dataset can tell those two measurements
+        // apart, so a provenance block that names one of the two trees would
+        // be a claim the data cannot back.
+        'azera_dependencies' => azeraDependencies($root),
         'servers'    => [
             'nginx'      => trim((string) shellProcessOutput('nginx -v 2>&1')),
             'php_fpm'    => trim((string) shellProcessOutput("{$phpFpmBin} -v")),
@@ -492,6 +502,15 @@ foreach ($apps as $appKey) {
         // Fresh DB per block — same rationale as run.php's per-app re-seed.
         seedDatabase($root, $rows, $phpCli);
 
+        // Purge the compiler-keyed artefacts (Clarity's compiled templates and
+        // Azera's generated AOP proxies) BEFORE anything is timed. They are
+        // excluded from the sync, so the VM's copies survive every deploy — and a
+        // cache file whose `compilerVersion`/generator version the current build
+        // does not match is rebuilt on the first request of the block, i.e.
+        // inside the measurement. The 2026-12-02 0.176 -> 0.190 ms move on
+        // `GET /` was two compiler generations sitting in this directory.
+        purgeCompiledCaches($root, $appKey);
+
         // Generate this app's PRUNED autoloader before it is booted. The shared
         // composer.json requires all seven frameworks, so vendor/autoload.php executes
         // about 1 MB of other entrants' `files` bootstrap code on every request; the
@@ -531,6 +550,11 @@ foreach ($apps as $appKey) {
         $proc = null;
         if ($server === 'fpm') {
             $proc = ensureFpmRunning($root, $phpFpmBin, $deployDir);
+            // `systemctl reload` returns before the pools have new workers, so a
+            // request in this window can reach nginx with no bound socket. Wait for
+            // THIS pool's socket before the readiness poll: that is the check the
+            // reload race cannot fake, whereas an nginx 404 body could.
+            waitForFpmSocket($root, $appKey);
         } else {
             $proc = startVolucer($root, $deployDir, $appKey, $server, $volucerBin, $phpCli, $port);
         }

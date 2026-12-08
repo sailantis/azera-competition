@@ -420,6 +420,7 @@ final class MarkdownReport
         ) . $this->versionsLine()
             . "\n\n_Measured " . ($env['timestamp'] ?? '?')
             . (isset($env['azera_framework_ref']) ? ' · azera-framework `' . $env['azera_framework_ref'] . '`' : '')
+            . Provenance::clarityBuildClause($env)
             . '_';
     }
 

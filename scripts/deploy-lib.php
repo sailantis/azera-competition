@@ -304,15 +304,86 @@ function seedDatabase(string $root, int $rows, string $phpCli = ''): void
 }
 
 /**
- * Warm every route cache the deploy is expected to warm, before the server starts.
+ * Delete the compiled artefacts that carry a COMPILER's identity, before a block runs.
  *
+ * WHY THIS IS NOT COVERED BY THE ROUTE-CACHE WARM
+ *
+ * The warmers compile the route table, but a warm route table says nothing about
+ * the TEMPLATE cache or the AOP proxy cache: both are keyed by compiler/generator
+ * version and both persist across runs in `data/`. `run-remote.ps1` already
+ * deletes Symfony's `var/cache`, Laravel's `bootstrap/cache` and phalcon's
+ * `apps/phalcon/cache` after each sync — Azera's two were missed, and an
+ * artefact whose key the current compiler does NOT match is simply rebuilt on
+ * the first render, inside the measurement.
+ *
+ * That is a real, measured defect rather than a tidiness issue. On 2026-12-02
+ * `data/cache` held BOTH `compilerVersion` 33 (APCu pointer cache, written by the
+ * 05:51 run) and 36 (pointer cache removed, written at 18:50) side by side, and
+ * `data/aop` held a v7 proxy beside the v8 that had just replaced it. The run
+ * that used 36 measured `GET /` at 0.190 ms against 0.176 ms for 33 — a
+ * difference no dataset field recorded, because `frameworks.azera.ref` was
+ * identical for both.
+ *
+ * Deleting them here rather than in the launcher is the same ordering rule the
+ * launcher states for its own caches: remove AFTER the sync (a cache created
+ * during the extract then would be stale), and BEFORE the server starts, so the
+ * first request of the block pays the recompile and the timed rows do not.
+ *
+ * `data/bench.sqlite` and `data/*.json` are deliberately untouched: they are the
+ * seeded database and the app's own state, not compiled code.
+ */
+function purgeCompiledCaches(string $root, string $appKey): void
+{
+    // Only Azera keeps compiler-keyed artefacts in `data/`. The other entrants'
+    // caches are cleared by the launcher (they hold absolute SYNC paths) or are
+    // rebuilt per process; naming them here would delete state this function has
+    // no business owning.
+    if ($appKey !== 'azera') {
+        return;
+    }
+
+    $targets = [
+        // Clarity's compiled template classes, named by `xxh128(templateName)`
+        // and carrying `$compilerVersion` + `$policyDigest` in the file.
+        "{$root}/data/cache",
+        // Azera's generated AOP proxies, named by `xxh3(GENERATOR_VERSION …)`.
+        // ProxyFactory refuses to load a proxy whose header version does not
+        // match, so a stale v7 file beside a v8 build is dead weight at best.
+        "{$root}/data/aop",
+    ];
+
+    $removed = 0;
+    foreach ($targets as $dir) {
+        if (!is_dir($dir)) {
+            continue;
+        }
+        foreach (glob($dir . '/*') ?: [] as $entry) {
+            if (is_dir($entry)) {
+                foreach (glob($entry . '/*') ?: [] as $file) {
+                    @unlink($file);
+                    $removed++;
+                }
+                @rmdir($entry);
+                continue;
+            }
+            @unlink($entry);
+            $removed++;
+        }
+    }
+
+    if ($removed > 0) {
+        echo "  purged {$removed} compiled artefact(s) from data/cache + data/aop\n";
+    }
+}
+
+/**
+ * Warm every route cache the deploy is expected to warm, before the server starts.
  * The point is FAIRNESS, not speed. A production deploy of any of these applications
  * runs one command that compiles its route table, and every server then serves from
  * that artifact; Azera (since its 0.4.0 cache), Symfony (its matcher is a disk cache)
  * and Laravel (`route:cache`) all have one — CodeIgniter and CakePHP have no persisted
  * route table at all and build from config on every request, which is a property of
  * those frameworks and is reported as such.
- *
  * Without this step the comparison measures WHO HAS BEEN WARMED rather than whose
  * router is faster: the runner that happens to have a cache file in its tree would be
  * credited with a routing win that is really a deploy-step difference.
@@ -903,21 +974,59 @@ function deploymentJit(?callable $runProcess = null, string $phpCli = ''): array
     $cli   = $phpCli !== '' ? escapeshellarg($phpCli) : 'php';
     $flags = '-d opcache.enable_cli=1 -d opcache.validate_timestamps=0 '
         . '-d opcache.jit=tracing -d opcache.jit_buffer_size=64M';
-    $probe = "{$cli} {$flags} -r \"echo ini_get('opcache.jit'), '/', ini_get('opcache.jit_buffer_size');\"";
+    // ASK THE ENGINE, NOT THE INI.
+    //
+    // `ini_get('opcache.jit')` reports what was CONFIGURED. It says "tracing"
+    // even when the opcache extension is not loaded at all -- verified:
+    // `php -n -d opcache.jit=tracing -r 'echo ini_get("opcache.jit");'` prints
+    // `tracing` on an interpreter with no opcache. So a stamp built from ini_get
+    // alone can claim an accelerator that never existed, which is the same class
+    // of defect as the version string naming code that never ran.
+    //
+    // Two ways this bites in practice, both silent:
+    //   - the drop-in is not installed for this SAPI, so the supervisor runs
+    //     without opcache while the probe (which passes -d explicitly) answers
+    //     "tracing";
+    //   - the JIT's SHM is exhausted, so the engine declines to compile and
+    //     `jit.enabled` is false while the mode still reads `tracing`.
+    //
+    // `opcache_get_status()['jit']` is the only answer that describes what
+    // actually ran. `enabled` is the engine's own verdict; the mode and buffer
+    // are still reported so the configuration is visible next to it.
+    //
+    // The payload is passed through escapeshellarg, NOT wrapped in literal
+    // double quotes. The previous form was `-r "..."`, and the shell expands `$`
+    // inside double quotes -- so the moment this probe needed variables (`$m`,
+    // `$s`) they became empty strings, PHP failed to parse, and the stamp
+    // silently degraded to "no JIT data" rather than announcing the fault. Same
+    // quoting trap that made an earlier refcheck guard useless.
+    $code = '$m = ini_get("opcache.jit"); $b = ini_get("opcache.jit_buffer_size");'
+        . ' $s = @opcache_get_status(false);'
+        . ' $e = is_array($s) ? (($s["jit"]["enabled"] ?? false) ? "true" : "false") : "unknown";'
+        . ' echo $m, "/", $b, "/", $e;';
+    $probe = "{$cli} {$flags} -r " . escapeshellarg($code);
     $raw   = trim((string) $runProcess($probe));
 
-    $parts = explode('/', $raw, 2);
-    if (count($parts) !== 2 || $parts[0] === '' || $parts[1] === '') {
+    $parts = explode('/', $raw, 3);
+    if (count($parts) < 2 || $parts[0] === '' || $parts[1] === '') {
         return [];
     }
 
     $mode   = trim($parts[0]);
     $buffer = trim($parts[1]);
 
+    // 'unknown' (no third field, or no opcache_get_status) stays null rather than
+    // false: "we could not ask the engine" is not "the engine said no".
+    $runtime = match (trim($parts[2] ?? 'unknown')) {
+        'true'  => true,
+        'false' => false,
+        default => null,
+    };
+
     // The mode/buffer rule lives in ONE place (see jitConfigurationFrom), so a
     // dataset stamped by the deployment harness and one stamped by the
     // view-engine harness cannot disagree about what "enabled" means.
-    return jitConfigurationFrom($mode, $buffer, null);
+    return jitConfigurationFrom($mode, $buffer, $runtime);
 }
 
 /**
@@ -1042,6 +1151,62 @@ function ensureFpmRunning(string $root, string $phpFpmBin, string $deployDir): a
 }
 
 /**
+ * Block until this app's FPM pool socket actually answers, or fail.
+ *
+ * WHY THIS EXISTS SEPARATELY FROM waitForServer()
+ *
+ * `systemctl reload php-fpm` is ASYNCHRONOUS: the master re-reads its pools and
+ * the old workers exit on their own schedule. In the window that follows, a
+ * request can reach nginx before the new worker has bound `listen`, and nginx
+ * answers `404 File not found.` (its own body, not the app's) — or the kernel
+ * refuses the connection entirely. `waitForServer()` retries on a transport
+ * failure, but a 404-with-a-body is not a transport failure: it was treated as
+ * "the server is up, but the wrong app answered", i.e. WRONG WORKER, and aborted
+ * the whole run. That is what happened twice on 2026-12-03 while A/B-ing the
+ * same app; the server answered correctly moments later.
+ *
+ * A socket probe is the check that cannot be confused with an app answer: the
+ * pool's own `listen` path is dialled directly, so the verdict is "is the worker
+ * there", not "what did the application say".
+ *
+ * FLOORS HAVE NO POOL. `floor-php` and `floor-http` are pseudo-apps served by a
+ * dedicated pool created for them; `floor-http` is nginx-only (no FastCGI at
+ * all). A missing socket for a name that never had one is not a failure, so the
+ * probe is advisory: it waits, and on timeout leaves the decision to
+ * waitForServer(), which still fails loudly if the server really is absent.
+ */
+function waitForFpmSocket(string $root, string $appKey, float $timeoutSec = 30.0): void
+{
+    $sock = "/run/php-fpm-bench/{$appKey}.sock";
+    if (!is_dir('/run/php-fpm-bench')) {
+        return; // not this host's layout (or no FPM arm); waitForServer still guards
+    }
+
+    $deadline = microtime(true) + $timeoutSec;
+    while (microtime(true) < $deadline) {
+        // `is_file()` is what a unix socket path satisfies here; `is_socket()`
+        // is not available on every PHP build (it needs ext-sockets at compile
+        // time), and calling it unguarded is a fatal on the bench VM.
+        if (file_exists($sock)) {
+            // A bound socket is not yet an accepting worker, so one cheap probe
+            // follows: a connect that the pool refuses means the master has not
+            // spawned the child for this pool yet.
+            $errno = 0;
+            $errstr = '';
+            $conn = @fsockopen('unix://' . $sock, -1, $errno, $errstr, 1.0);
+            if ($conn !== false) {
+                fclose($conn);
+                return;
+            }
+        }
+        usleep(200_000);
+    }
+
+    // Not fatal here: a floor that legitimately has no pool reaches this point,
+    // and waitForServer() is the place that decides whether the server is up.
+}
+
+/**
  * Remove benchmark pools/vhosts and reload services (teardown after the run).
  *
  * The pool sweep is deliberately version-AGNOSTIC: it globs every /etc/php/* on
@@ -1138,6 +1303,16 @@ function waitForServer(string $baseUrl, string $server, string $appKey, ?string 
             if ($ready && $fingerprint !== null && !isGatewayError($body)) {
                 $probe = httpRequest($baseUrl, 'GET', '/features/config');
                 if (!isGatewayError($probe) && !str_contains($probe, $fingerprint)) {
+                    // A WRONG WORKER verdict means AN APP answered and it was the
+                    // wrong one. nginx's own `404 File not found.` is NOT that: it
+                    // is what the reload window produces before the new FPM worker
+                    // has bound its socket, and treating it as contamination
+                    // aborted healthy runs (2026-12-03, twice, same app). The
+                    // fingerprint can only speak about a body an APP produced.
+                    if (isWebserverStatic404($probe)) {
+                        usleep(250_000);
+                        continue;
+                    }
                     throw new RuntimeException(
                         "WRONG WORKER on {$baseUrl} for {$appKey}: /features/config did not contain the app fingerprint.\n"
                             . "  expected: {$fingerprint}\n"
@@ -1167,6 +1342,26 @@ function waitForServer(string $baseUrl, string $server, string $appKey, ?string 
             . ($lastBody !== null ? "  last body head: " . substr($lastBody, 0, 200) . "\n" : '')
             . workerLogTail($logPath)
     );
+}
+
+/**
+ * Is this body a webserver STATIC-file 404 rather than something an app served?
+ *
+ * nginx answers `404 File not found.` (its own wording) when `try_files` lands on
+ * an entry script the FastCGI worker has not bound yet — the reload window that
+ * follows `systemctl reload php-fpm`. It carries no app fingerprint because no app
+ * ran, so it must never be read as "the wrong worker answered".
+ *
+ * Deliberately narrow: an APP's 404 body has the framework's own markup (Azera's
+ * `Kernel` renders a styled page; the others have their own), so the literal
+ * "File not found." string distinguishes nginx from every entrant here. A broader
+ * "any 404" rule would swallow a genuine wrong-worker answer that returns 404.
+ */
+function isWebserverStatic404(string $body): bool
+{
+    $head = substr($body, 0, 400);
+
+    return str_contains($head, 'File not found.') || str_contains($head, '<title>404 Not Found</title>');
 }
 
 /**

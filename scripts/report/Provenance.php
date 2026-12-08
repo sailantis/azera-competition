@@ -71,6 +71,40 @@ final class Provenance
     }
 
     /**
+     * The template engine Azera renders through, as a suffix clause, or ''.
+     *
+     * Stamped separately from `frameworks` because Clarity is a second path
+     * repository: `Azera v0.7.0-3-gcd7a45d` fully identifies the framework and
+     * says nothing about the engine that compiled the page. Two published rows
+     * for `GET /` (0.176 ms and 0.190 ms) were measured on the same framework ref
+     * and different Clarity compiler generations, and no field on the page told
+     * them apart. It is printed beside the Azera build rather than in the
+     * frameworks list because it is not an entrant — nothing races it.
+     *
+     * Renders nothing for a dataset that predates the stamp, like every other
+     * provenance clause here: "not recorded" must not become a value.
+     *
+     * @param array<string,mixed> $env the dataset's `env` block
+     */
+    public static function clarityBuildClause(array $env): string
+    {
+        $clarity = $env['azera_dependencies']['clarity'] ?? null;
+        if (!is_array($clarity)) {
+            return '';
+        }
+
+        $ref     = $clarity['ref'] ?? null;
+        $version = $clarity['version'] ?? null;
+        // The ref IS the build identity for a path repository; the version is
+        // only ever the branch (`dev-main`), which names no build at all.
+        $label = is_string($ref) && $ref !== ''
+            ? $ref
+            : (is_string($version) && $version !== '' && !str_starts_with($version, 'dev-') ? $version : null);
+
+        return $label === null ? '' : ' · clarity-engine `' . $label . '`';
+    }
+
+    /**
      * The OPcache/JIT clause for a page, or '' when the page must not state one.
      *
      * TWO different questions hide behind "OPcache enabled", which is why the
