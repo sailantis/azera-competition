@@ -180,3 +180,91 @@ function viewNameToTwig(string $view, string $extension): string
 
     return $relative . $suffix;
 }
+
+/**
+ * Load one engine's own runtime classes WITHOUT doing any template work.
+ *
+ * WHY THIS EXISTS
+ *
+ * `first_render_ms` times one render in a fresh process, and a compiled engine's
+ * first render pays two different costs that have nothing to do with each other:
+ *
+ *   1. loading the engine's own class graph (its compiler, its traits, its
+ *      lexer/parser), which happens ONCE per process no matter which template
+ *      is rendered; and
+ *   2. compiling THIS template, which is what the column is meant to compare.
+ *
+ * Cost 1 is not attributable to a page. Whichever (engine, page) cell is measured
+ * first in a process pays it in full; every later cell in that same process does
+ * not. Measured on the bench VM, Clarity's class graph is ~26 ms:
+ *
+ *   Compiler class load   9.1 ms  (the Compiler facade)
+ *   new Compiler()       16.7 ms  (its traits, loaded lazily here)
+ *   new Compiler() #2     0.00 ms
+ *
+ * and rendering the `mixed` page cost 50 ms cold but 11 ms once that was paid,
+ * while `entities` cost 11 ms either way. So the published `mixed` figure was
+ * ~39 ms of class loading wearing a compile's label — the same class of defect
+ * this probe's own header records twice (Stempler's cache map, and Twig's and
+ * Stempler's `class_exists()` skipping their compiles).
+ *
+ * So the probe calls this BEFORE it starts the clock. What remains in
+ * `first_render_ms` is the template compile, the cache write and one render —
+ * cost 2, which is what the column claims to measure.
+ *
+ * WHAT THIS MUST NOT DO
+ *
+ * Touch the cache, compile anything, or know the template. Each case is the
+ * engine's OWN cheapest "load my runtime" action; anything more would move real
+ * compile work out of the measured region and make the engine look faster than
+ * it is. `native` is deliberately absent: a plain PHP include has no runtime to
+ * load, and its "compile" is a render, so preloading nothing is the honest
+ * answer rather than a gap.
+ *
+ * Returns false only for an unknown key; `benchmarkEngine()` has already rejected
+ * those, and an unavailable driver is not an error — it means the engine builds
+ * its runtime lazily on first render and there is nothing to pay up front.
+ *
+ * @throws InvalidArgumentException for an unknown key, like benchmarkEngine()
+ */
+function preloadEngineRuntime(string $key, object $engine): bool
+{
+    switch (trim($key)) {
+        case 'clarity':
+        case 'clarity-open':
+            // Constructing the compiler loads the class, and on first call its
+            // traits. It renders nothing, accepts no template name and touches no
+            // cache, so nothing measurable moves out of the timed region.
+            new \Clarity\Engine\Compiler();
+
+            return true;
+
+        case 'twig':
+        case 'blade':
+        case 'latte':
+        case 'plates':
+            // getDriver() forces the engine's own lazy initialisation: Twig's
+            // Environment, Blade's Compiler factory, Latte's Engine, Plates'
+            // Engine. It compiles no template and accepts no template name.
+            if (method_exists($engine, 'getDriver')) {
+                $engine->getDriver();
+            }
+
+            return true;
+
+        case 'stempler':
+            // StemplerEngine is `final` and the adapter exposes no driver getter,
+            // so the class graph is loaded by naming it. Its own builder is
+            // constructed on first render, which is template work, not runtime
+            // loading, so it correctly stays inside the measured region.
+            class_exists(\Spiral\Stempler\StemplerEngine::class);
+
+            return true;
+
+        case 'native':
+            return true;
+
+        default:
+            throw new InvalidArgumentException("Unknown engine: {$key}");
+    }
+}

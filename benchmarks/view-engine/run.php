@@ -70,6 +70,11 @@ function viewEngineChildIni(?string $raw): string
 }
 
 define('VE_CHILD_INI_ARGS', viewEngineChildIni($opts['php-ini'] ?? null));
+
+// How many genuine compiles the compile probe times, after its untimed warm-up
+// render. Five is enough for a stable median at 0.1 ms resolution and keeps the
+// probe's own cost to roughly (samples + 1) x one compile.
+define('VE_COMPILE_SAMPLES', 5);
 // `clarity-open` (the same engine with the sandbox disabled) is a SUPPORTED key
 // but NOT in the default list. It was measured in a full run against every page
 // and came out within measurement noise of the sandboxed engine â€” between -2.6%
@@ -462,6 +467,104 @@ function measureFirstRender(string $engineKey, string $pageKey, int $itemsCount)
 }
 
 /**
+ * The TEMPLATE COMPILE cost, with process and JIT start-up taken out.
+ *
+ * The companion to measureFirstRender(): that answers "what does the first
+ * request after a deploy cost", which on a cold process is dominated by engine
+ * boot, framework wiring and — for an engine whose own code runs hot enough to
+ * cross the JIT's threshold — one-shot JIT trace formation. Those costs differ
+ * per engine by up to 21x, so the cold column RANKS ENGINES BY START-UP, not by
+ * compile speed. This column exists so the two questions are not conflated.
+ *
+ * JIT IS DISABLED FOR THIS CHILD ONLY. A tracing JIT forms traces for the
+ * COMPILER's own code while it runs, and every compile emits a class under a new
+ * name, so each iteration is a fresh trace target: measured on the bench VM,
+ * nine identical compiles of one template swung 3.2-18.7 ms with the JIT on and
+ * sat flat at 1.6-2.0 ms with it off. Only Clarity triggers it, because only
+ * Clarity's compiler executes enough of its own PHP to get hot — Blade's and
+ * Twig's `compileString()` are regex passes that never do. Leaving the JIT on
+ * would compare "compiling plus warming a JIT" against "compiling". Every other
+ * child in this harness still runs with the configured JIT untouched.
+ *
+ * Returns:
+ *   float  compile milliseconds, median of the probe's samples
+ *   null   the engine has no compile step (native, plates) — NOT zero, because
+ *          a 0 in a chart reads as "instantaneous compilation" rather than
+ *          "not applicable"
+ *   false  the probe failed, or the engine skipped the work
+ *
+ * @return float|false|null
+ */
+function measureCompile(string $engineKey, string $pageKey, int $itemsCount)
+{
+    $removeTree = static function (string $dir) use (&$removeTree): void {
+        if (!is_dir($dir)) {
+            return;
+        }
+
+        $items = @scandir($dir);
+        if ($items === false) {
+            return;
+        }
+
+        foreach ($items as $item) {
+            if ($item === '.' || $item === '..') {
+                continue;
+            }
+
+            $path = $dir . '/' . $item;
+            if (is_dir($path) && !is_link($path)) {
+                $removeTree($path);
+            } else {
+                @unlink($path);
+            }
+        }
+
+        @rmdir($dir);
+    };
+
+    $privateCache = sys_get_temp_dir() . '/ve-compile-' . $engineKey . '-' . $pageKey . '-' . getmypid();
+    $removeTree($privateCache);
+
+    $null = DIRECTORY_SEPARATOR === '\\' ? '2>NUL' : '2>/dev/null';
+
+    try {
+        exec(
+            sprintf(
+                '%s -d opcache.enable_cli=1 -d opcache.jit=disable -d opcache.jit_buffer_size=0 %s%s %s %s %d %s %d %s',
+                escapeshellarg(PHP_BINARY),
+                VE_CHILD_INI_ARGS,
+                escapeshellarg(__DIR__ . '/compile-probe.php'),
+                escapeshellarg($engineKey),
+                escapeshellarg($pageKey),
+                $itemsCount,
+                escapeshellarg($privateCache),
+                VE_COMPILE_SAMPLES,
+                $null
+            ),
+            $output,
+            $status
+        );
+    } finally {
+        $removeTree($privateCache);
+    }
+
+    // 3 = no template cache, so no compile step. Distinct from a failure: the
+    // harness records it as a fact about the engine, not as missing data.
+    if ($status === 3) {
+        return null;
+    }
+
+    if ($status !== 0) {
+        return false;
+    }
+
+    $parts = preg_split('/\s+/', trim(implode(' ', $output))) ?: [];
+
+    return isset($parts[0]) && is_numeric($parts[0]) ? (float) $parts[0] : false;
+}
+
+/**
  * The directory a `--out` prefix is relative to.
  *
  * Two conventions, both already in use elsewhere in this repository:
@@ -671,7 +774,7 @@ function writeResults(string $prefix, array $results, array $env): void
     // the growth between the last two retained readings. The growth column
     // replaced `mem_delta`/`mem_delta_pct`, which measured the gap between a
     // figure and itself (see peak-probe.php) and therefore always read 0.
-    fputcsv($fp, ['engine', 'page', 'first_render_ms', 'base_mem', 'use1_mem', 'retained_mem', 'peak_mem', 'retained_growth_bytes', 'iterations_per_run', 'runs', 'trimmed_mean_ms', 'mean_ms', 'min_ms', 'median_ms', 'p95_ms']);
+    fputcsv($fp, ['engine', 'page', 'first_render_ms', 'compile_ms', 'base_mem', 'use1_mem', 'retained_mem', 'peak_mem', 'retained_growth_bytes', 'iterations_per_run', 'runs', 'trimmed_mean_ms', 'mean_ms', 'min_ms', 'median_ms', 'p95_ms']);
     foreach ($results as $r) {
         // BLANK when a reading is unavailable, never 0. A missing measurement
         // must be absent: `null - 0` silently yields 0 here, which is exactly
@@ -680,10 +783,15 @@ function writeResults(string $prefix, array $results, array $env): void
         $use1   = $r['use1_mem'];
         $useN   = $r['retained_mem'];
         $growth = ($use1 === null || $useN === null) ? '' : $useN - $use1;
+        // `compile_ms` is blank both when the engine has no compile step and when
+        // the probe failed, and it must never be rendered as 0: a 0 in a chart
+        // reads as "instantaneous compilation", not "not applicable".
+        $compile = $r['compile_ms'] ?? null;
         fputcsv($fp, [
             $r['engine'],
             $r['page'] ?? '',
             $r['first_render_ms'],
+            $compile === null ? '' : $compile,
             $r['base_mem'] ?? '',
             $r['use1_mem'] ?? '',
             $r['retained_mem'] ?? '',
@@ -895,8 +1003,18 @@ function viewEngineEnv(int $itemsCount, int $itersPerRun, int $runs, array $engi
         // figures replace it, and they CAN move, which is what makes `0% growth
         // over 10,000 renders` a finding rather than a restatement.
         'first_render_cold'     => true,
-        'first_render_ms_basis' => 'one render in a fresh process with a cold template cache: engine class loading, template compile, cache write and one render',
+        'first_render_ms_basis' => 'one render in a fresh process with a cold template cache: template compile, cache write and one render. Each engine’s own runtime classes are loaded BEFORE the clock starts, because that cost is once-per-process and page-independent',
+        'first_render_preload_basis' => 'the engine’s class graph is loaded before the timed render by benchmarks/view-engine/engines.php::preloadEngineRuntime(), which touches no cache and compiles no template. Measured on the bench VM, Clarity’s graph was ~26 ms and made the `mixed` page read 50 ms instead of 11 ms, purely because that cell is measured first in its process',
         'first_render_probe'    => 'a fresh process with opcache.enable_cli=1 but a per-process CLI segment, so the engine source is compiled in that process; template cache cold',
+        // The compile column, which exists because the row above is NOT a
+        // compile measurement. Stated at length because the distinction is the
+        // whole point and is easy to lose: a cold process pays engine boot,
+        // framework wiring and (for an engine whose own code runs hot) one-shot
+        // JIT trace formation, and those differ per engine by up to 21x, so the
+        // cold column ranks engines by start-up rather than by compile speed.
+        'compile_ms_basis'      => 'the time of one template compile alone, with process start-up excluded: one untimed warm-up render, then the median of several genuine compiles of byte-identical content served from a different path, so no engine can skip the work via class_exists() or an unchanged mtime. JIT is off in this child only, because a tracing JIT forms traces for the compiler’s own code and every compile emits a class under a new name, making each iteration a fresh trace target and the same unchanged compile swing widely',
+        'compile_ms_no_step'    => 'null: the engine has no template cache (native renders raw PHP; plates processes its template on every render), so a one-time compile cost does not exist — this is “not applicable”, not zero',
+        'compile_probe'         => 'a warm process (compile-probe.php) that asserts every timed compile wrote a new cache file and produced byte-identical output; a reading that fails either assertion is suppressed rather than published',
         'base_mem_basis'        => 'memory_get_usage(false) with the engine constructed and configured, nothing rendered',
         'use1_mem_basis'        => 'memory_get_usage(false) after one render in a fresh process, gc_collect_cycles() called first',
         'retained_mem_basis'    => 'memory_get_usage(false) after a whole run of iterations_per_run renders in a fresh process, gc_collect_cycles() called first',
@@ -1088,9 +1206,11 @@ foreach ($jobs as [$key, $pageKey]) {
     //
     // The three probes then each answer their own question in their own process:
     //
-    //   measureFirstRender  - one render, cold cache: load + compile + write +
-    //                         render. The cost of the first request after a
-    //                         deploy. (first-render-probe.php)
+    //   measureFirstRender  - one render, cold cache: compile + write + render.
+    //                         The engine's own class graph is loaded first, outside
+    //                         the clock, because that cost is once per process and
+    //                         belongs to no page. The cost of the first request
+    //                         after a deploy. (first-render-probe.php)
     //   measureSteadyState  - the render loop, warm cache. The cost a server
     //                         pays per request. (steady-probe.php)
     //   measureIsolatedPeak - memory, one render and one run's worth.
@@ -1114,6 +1234,17 @@ foreach ($jobs as [$key, $pageKey]) {
         echo "Error during first render: the fresh-process probe returned nothing\n";
         $skipped[] = ['engine' => $key, 'page' => $pageKey, 'reason' => 'first render: the fresh-process probe returned nothing'];
         continue;
+    }
+
+    // The COMPILE, separately from the first render. `null` means the engine has
+    // no template cache at all (native, plates) and therefore no compile step;
+    // `false` means the probe failed or the engine skipped the work, and the
+    // column is left blank rather than filled with a plausible number. See
+    // measureCompile() and compile-probe.php for why the JIT is off in this child
+    // and why a re-render is NOT a second compile.
+    $compileMs = measureCompile($key, $pageKey, $itemsCount);
+    if ($compileMs === false) {
+        echo "  (compile probe unavailable for {$key}; the compile column will be blank)\n";
     }
 
     // The ISOLATED footprint, not this process's high-water mark: engines
@@ -1148,8 +1279,11 @@ foreach ($jobs as [$key, $pageKey]) {
     $sustainedMem = measureIsolatedPeak($key, $itemsCount, max(1, $itersPerRun), $pageKey);
 
     echo sprintf(
-        "First render: %.3f ms, retained after compile: %s, peak: %s\n",
+        "First render: %.3f ms, compile: %s, retained after compile: %s, peak: %s\n",
         $firstMs,
+        $compileMs === null
+            ? 'no compile step'
+            : ($compileMs === false ? 'UNAVAILABLE' : sprintf('%.3f ms', $compileMs)),
         $warmMem === null || $warmMem['use1'] === null
             ? 'UNAVAILABLE'
             : $warmMem['use1'] . ' bytes',
@@ -1229,6 +1363,10 @@ foreach ($jobs as [$key, $pageKey]) {
         // numbers differ because the WORK differs.
         'page'            => $pageKey,
         'first_render_ms' => $firstMs,
+        // The compile on its own: process and JIT start-up excluded, so this is
+        // the column that compares COMPILERS. `null` = the engine has no template
+        // cache and so no compile step (native, plates); absent = probe failed.
+        'compile_ms' => $compileMs === null ? null : ($compileMs === false ? null : $compileMs),
         // THE FLOOR: the engine loaded and configured, nothing rendered. The
         // axis the other figures are differences from — most of the gap between
         // two engines is this plus one compile, not a per-render cost.
