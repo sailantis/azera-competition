@@ -369,6 +369,7 @@ function Sync-Source {
     # Boot cost is unaffected - `run-http.php` re-seeds and boots each server once
     # per block and those first requests are not the ones timed.
     ssh $SshTarget ("cd $RemoteDir && rm -rf " +
+        'data/cache data/aop ' + `
         'apps/symfony/var/cache writable bootstrap/cache runtime ' + `
         'apps/phalcon/cache storage/framework/views 2>/dev/null; echo cache-cleared')
     if ($LASTEXITCODE -ne 0) { throw 'could not clear the VM compile caches' }
@@ -714,6 +715,17 @@ declare(strict_types=1);
  * whatever the lock recorded at the last `composer update` -- not the host
  * checkout the launcher reads its version stamp from. Printed as
  * `<VERDICT> <package> lock=<sha> installed=<sha>` and consumed by run-remote.ps1.
+ *
+ * The lock-vs-installed comparison answers "which COMMIT". It cannot answer
+ * "which DIRECTORY", and those are different questions. Both records are written
+ * by the same `composer update`, so a glob path repository that resolved to the
+ * wrong checkout produces two records that agree with each other perfectly. On
+ * 2026-12-03 a stray `../azera-framework-old-v060` beside the synced
+ * `../azera-framework` did exactly that: the guard reported OK on both packages
+ * and the run measured code that no version string named.
+ *
+ * So each installed package is also RESOLVED ON DISK and compared against the
+ * sibling directory the launcher actually synced.
  */
 $root = $argv[1] ?? '.';
 $lock = json_decode((string) file_get_contents($root . '/composer.lock'), true);
@@ -728,6 +740,7 @@ foreach ($installed as $p) {
     $have[$p['name']] = $p['dist']['reference'] ?? $p['source']['reference'] ?? '';
 }
 
+$bad = 0;
 foreach (['sailantis/azera-framework', 'sailantis/clarity-engine'] as $name) {
     $want = '';
     foreach ($lock['packages'] as $p) {
@@ -738,24 +751,71 @@ foreach (['sailantis/azera-framework', 'sailantis/clarity-engine'] as $name) {
     $got = (string) ($have[$name] ?? '');
     if ($want === '' || $got === '') {
         echo "MISSING {$name} lock={$want} installed={$got}\n";
+        $bad = 1;
         continue;
     }
-    $verdict = substr($want, 0, 12) === substr($got, 0, 12) ? 'OK' : 'DRIFT';
-    echo $verdict . ' ' . $name . ' lock=' . substr($want, 0, 12) . ' installed=' . substr($got, 0, 12) . "\n";
+    if (substr($want, 0, 12) === substr($got, 0, 12)) {
+        echo 'OK ' . $name . ' lock=' . substr($want, 0, 12) . ' installed=' . substr($got, 0, 12) . "\n";
+    } else {
+        echo 'DRIFT ' . $name . ' lock=' . substr($want, 0, 12) . ' installed=' . substr($got, 0, 12) . "\n";
+        $bad = 1;
+    }
+
+    // WHICH DIRECTORY, not WHICH COMMIT. Both records above come from the same
+    // `composer update`, so a glob path repository that resolved to the wrong
+    // checkout leaves them agreeing with each other. Only a realpath comparison
+    // answers the directory question.
+    $short        = substr($name, (int) strpos($name, '/') + 1);
+    $expected     = dirname($root) . '/' . $short;
+    $installedDir = $root . '/vendor/' . $name;
+
+    // A COPIED install (composer's `"symlink": false`) is a real directory in
+    // vendor/, so comparing it against the sibling would report a wrong tree on
+    // every run of a legitimate configuration. The directory question only has
+    // an answer for a path install, which composer materialises as a symlink.
+    // A copy is therefore UNVERIFIED here rather than assumed correct.
+    if (!is_link($installedDir)) {
+        continue;
+    }
+
+    $expectedReal = realpath($expected);
+    $actualReal   = realpath($installedDir);
+    if ($expectedReal === false || $actualReal === false) {
+        $bad = 1;
+        echo 'NOWHERE ' . $name . ' expected=' . ($expectedReal === false ? $expected : $expectedReal)
+            . ' installed=' . ($actualReal === false ? $installedDir : $actualReal) . "\n";
+        continue;
+    }
+    if ($expectedReal !== $actualReal) {
+        $bad = 1;
+        echo 'WRONGTREE ' . $name . ' expected=' . $expectedReal . ' installed=' . $actualReal . "\n";
+    }
 }
+
+exit($bad);
 '@, (New-Object System.Text.UTF8Encoding $false))
     scp -q $localCheck "${SshTarget}:$remoteCheck"
     if ($LASTEXITCODE -ne 0) { Remove-Item $localCheck -Force -EA SilentlyContinue; throw 'could not upload the ref check' }
-    $refCheck = ssh $SshTarget "php $remoteCheck $RemoteDir; rm -f $remoteCheck"
+    # The trailing `rm -f` would be the last command in this ssh invocation and
+    # therefore become the exit status, so a guard that FAILED would report 0.
+    # Capture the verdict first and re-exit with it.
+    $refCheck = ssh $SshTarget ("php $remoteCheck $RemoteDir; rc=`$?; rm -f $remoteCheck; exit `$rc")
+    $refCheckExit = $LASTEXITCODE
     Remove-Item $localCheck -Force -ErrorAction SilentlyContinue
-    if ($LASTEXITCODE -ne 0) { throw 'could not verify installed refs against composer.lock' }
     $refCheck | ForEach-Object { Write-Host "    $_" }
+    # The exit code is the guard's own verdict, and the line scan is a second,
+    # independent signal: a guard that printed WRONGTREE but exited 0 must still
+    # stop the run, and so must one whose exit code an operator's shell mangled.
+    $sawVerdict = $false
     foreach ($line in @($refCheck)) {
-        if ($line -match '^(DRIFT|MISSING)') {
-            throw ("the installed {$($line.Substring(0, $line.IndexOf(' ')))} does not match composer.lock: {$line}`n" +
-                "What composer installed is what the benchmark will measure, so the version stamp would be a claim the code cannot back.`n" +
-                "Refresh the lock (composer update sailantis/azera-framework sailantis/clarity-engine) and re-run.")
+        if ($line -match '^(DRIFT|MISSING|NOWHERE|WRONGTREE)') {
+            $sawVerdict = $true
         }
+    }
+    if ($refCheckExit -ne 0 -or $sawVerdict) {
+        throw ("the installed sailantis packages do not match composer.lock: {0}`n" -f (($refCheck -join '; ')) +
+            "What composer installed is what the benchmark will measure, so the version stamp would be a claim the code cannot back.`n" +
+            "Refresh the lock (composer update sailantis/azera-framework sailantis/clarity-engine) and re-run.")
     }
 
     # The volucer binary lives outside vendor/ on the VM; a run never downloads it.
