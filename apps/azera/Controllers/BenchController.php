@@ -8,6 +8,7 @@
 
 namespace App\Azera\Controllers;
 
+use App\Azera\Bootstrap;
 use App\Azera\Models\Item;
 use Azera\AppContext;
 use Azera\Core\Controller;
@@ -16,6 +17,8 @@ use Azera\Http\Response;
 
 class BenchController extends Controller
 {
+    private const SENTINEL_ORM_ID = Bootstrap::SENTINEL_ORM_ID;
+    private const SENTINEL_QB_ID  = Bootstrap::SENTINEL_QB_ID;
     /**
      * GET /echo — a constant handler through the whole HTTP path.
      *
@@ -138,136 +141,65 @@ class BenchController extends Controller
     }
 
     /**
-     * POST /items — upsert a sentinel item via Model ORM, render the item
-     * detail template with a flash message.
+     * POST /items — write a sentinel item through the Model ORM, render the
+     * item detail template with a flash message.
      *
-     * Uses Item::upsert() (INSERT ... ON CONFLICT DO UPDATE) with a fixed
-     * sentinel ID (999999) so the row count stays stable across benchmark
-     * runs.  This exercises the atomic write path: model instantiation and
-     * the query builder's upsert compilation.
+     * Addresses the fixed Bootstrap::SENTINEL_ORM_ID row so the item count
+     * stays stable across benchmark runs. The write itself is a plain ORM
+     * write: an INSERT when the row is absent, a diff UPDATE when it is not.
      *
      * Unlike POST /api/items (pure JSON), this renders the show template
      * with an inline flash banner ("created" on INSERT, "updated" after).
-     * The exists() probe adds the same SELECT the other frameworks' write
-     * paths pay, keeping the SELECT + write + render sequence comparable.
+     *
+     * Shape: load -> mutate -> write, identical in spirit to the other five
+     * ORMs (Laravel `find()`+`save()`, Symfony `find()`+`persist()`+`flush()`,
+     * Spiral `findByPK()`+`run()`, CakePHP `first()`+`setNew()`+`save()`,
+     * Phalcon `findFirst()`+`save()`). The find is not a probe bolted on to
+     * choose the flash word: it IS the first half of an ORM write, and the
+     * entity it returns both supplies the `created`/`updated` wording and lets
+     * the write diff the changed columns.
+     *
+     * Contrast POST /items-qb below: that row is a BUILDER write, every entrant
+     * has a builder-level upsert except Phalcon, so it is one statement for six
+     * of seven. Different layer, different optimal shape -- not an inconsistency.
      */
     public function createAction(): Response
     {
-        $existed = Item::exists(['id' => 999999]);
-
-        // Per-request unique title, so the upsert actually changes the row: a
-        // date-only title repeats within the same second, SQLite sees identical
-        // content and skips the commit, and the row would measure a no-op.
-        $title = 'Created Item ' . date('Y-m-d H:i:s') . ' #' . random_int(1000, 9999);
-
-        $item = Item::upsert([
-            'id'         => 999999,
-            'title'      => $title,
-            'created_at' => date('Y-m-d H:i:s'),
-        ]);
-
-        $html = $this->view()->render('items.show', [
-            'item'  => $item,
-            'flash' => 'Item #' . $item->id . ($existed ? ' updated' : ' created') . ' ✓',
-        ]);
-
-        return Response::html($html);
-    }
-
-    /**
-     * GET /items-orm — list items via the NEW ORM stack (raw rows -> Heap
-     * entities) with the same pagination + template as GET /items.
-     *
-     * This is the hydration comparison endpoint: identical page of 20 rows
-     * and identical template render as the legacy path, but hydration runs
-     * through the UNIFIED query builder (Item::query()->entities()):
-     * raw rows + FastHydrator + request-scoped Heap identity map. Same
-     * COUNT + SELECT sequence as the legacy paginator keeps the SQL work
-     * comparable.
-     */
-    public function listOrmAction(): Response
-    {
-        $page     = (int) AppContext::instance()->request()->query('page', 1);
-        $pageSize = 20;
-
-        $total = Item::query()->count();
-        $pages = (int) max(1, ceil($total / $pageSize));
-        $page  = max(1, min($page, $pages));
-
-        // Unified builder: criteria (where/orderBy/limit) compile from the
-        // same Query the raw and QB paths use; entities() hydrates via the
-        // ORM (FastHydrator + Heap). No raw SQL, no separate criteria class.
-        $items = Item::query()
-            ->orderBy('id')
-            ->limit($pageSize, ($page - 1) * $pageSize)
-            ->entities();
-
-        $html = $this->view()->render('items.list', [
-            'baseUrl'    => '/items-orm',
-            'items'      => $items,
-            'pagination' => [
-                'currentPage'  => $page,
-                'lastPage'     => $pages,
-                'previousPage' => max(1, $page - 1),
-                'nextPage'     => min($pages, $page + 1),
-                'totalItems'   => $total,
-                'firstItem'    => ($page - 1) * $pageSize + 1,
-                'lastItem'     => ($page - 1) * $pageSize + count($items),
-                'hasPrevious'  => $page > 1,
-                'hasNext'      => $page < $pages,
-            ],
-        ]);
-        return Response::html($html);
-    }
-
-    /**
-     * GET /items-orm/{id} — single item via the NEW ORM stack.
-     * Unified builder terminal (firstEntity) — heap-tracked entity from
-     * metadata-driven hydration on the request-scoped identity map.
-     */
-    public function showOrmAction(int $id): Response
-    {
-        $item = Item::query()
-            ->where('id', '=', $id)
-            ->firstEntity();
-        if ($item === null) {
-            return Response::text('Not Found', 404);
-        }
-
-        $html = $this->view()->render('items.show', [
-            'item' => $item,
-        ]);
-        return Response::html($html);
-    }
-
-    /**
-     * POST /items-orm — write via the canonical FACADE surface (Item::find()
-     * + Model::save()) which delegates to the EntityManager: read (FETCH_CLASS
-     * or heap hit) → mutate → save() → adopt + persist + flush (diff UPDATE
-     * of changed cols only).
-     *
-     * Same sentinel (999999) + flash render as POST /items, so legacy
-     * upsert vs the facade-over-EM path isolates the write difference.
-     * SQL-identical to an EM-direct find → persist → flush (trace-verified).
-     */
-    public function createOrmAction(): Response
-    {
-        $item    = Item::find(999999);
-        $existed = ($item !== null);
+        // load -> mutate -> write, the shape the other five ORMs use.
+        //
+        // This row used to be exists() + Item::upsert(), which was the odd one
+        // out twice over: it did no load at all (an upsert resolves itself) and
+        // it paid a separate SELECT purely to choose the flash wording. Laravel,
+        // Symfony, Spiral, CakePHP and Phalcon all find the entity, mutate it and
+        // write it, because that is how an ORM write is written -- so this
+        // matches them, and the find result replaces the probe as the flash's
+        // source.
+        $item    = Item::find(self::SENTINEL_ORM_ID);
+        $existed = $item !== null;
 
         if ($item === null) {
+            // A new entity carrying the caller's key. insert() is the explicit
+            // form: save() infers INSERT-vs-UPDATE from the identity, so an
+            // assigned PK looks like an already-stored row and would emit an
+            // UPDATE that matches nothing (zero rows, no error, no write).
+            // Every other ORM here says this explicitly too -- CakePHP's
+            // setNew(true), and Doctrine's persist() on a fresh entity.
             $item = new Item();
-            $item->id         = 999999;
+            $item->id         = self::SENTINEL_ORM_ID;
             $item->created_at = date('Y-m-d H:i:s');
         }
 
-        // Microsecond-unique title — guarantees a real diff every request
-        // (date() has second resolution; repeated values would diff nothing
-        // and correctly skip the write).
+        // Per-request unique title, so the write actually happens: a date-only
+        // title repeats within the same second, the entity diffs nothing, and
+        // the row would measure a no-op read.
         $item->title = 'Created Item ' . date('Y-m-d H:i:s')
             . ' #' . substr(str_replace('.', '', (string) microtime(true)), -6);
 
-        $item->save();
+        if ($existed) {
+            $item->save();          // tracked: diff-UPDATE of the changed column
+        } else {
+            $item->insert();        // new: INSERT with the pre-assigned key
+        }
 
         $html = $this->view()->render('items.show', [
             'item'  => $item,
@@ -345,30 +277,39 @@ class BenchController extends Controller
      * Same render treatment as POST /items: detail template + flash, so
      * the two HTML write endpoints stay symmetric (POST /api/items remains
      * the pure JSON write measurement).
+     *
+     * ONE statement. `ON CONFLICT ("id") DO UPDATE` resolves insert vs update
+     * inside the engine, so a preceding exists() would answer a question the
+     * write already answers -- and its answer was only ever used for the flash
+     * string. Every entrant with a native upsert now does the same; Phalcon,
+     * whose DataMapper has none, pays the two-statement load-then-save shape
+     * and says so in its own docblock.
      */
     public function createQbAction(): Response
     {
         $title      = 'Created Item ' . date('Y-m-d H:i:s') . ' #' . random_int(1000, 9999);
         $created_at = date('Y-m-d H:i:s');
 
-        $existed = Query::raw()->table('items')->where('id', 999997)->exists();
-
+        // ONE statement, no probe. `ON CONFLICT DO UPDATE` resolves insert vs
+        // update inside the engine, so a preceding SELECT would answer a question
+        // the write already answers -- and the answer was only ever used for the
+        // flash string. See the QB write docblock.
         Query::raw()
             ->table('items')
             ->conflict(['id'])
             ->upsert([
-                'id'         => 999997,
+                'id'         => self::SENTINEL_QB_ID,
                 'title'      => $title,
                 'created_at' => $created_at,
             ]);
 
         $html = $this->view()->render('items.show', [
             'item' => (object) [
-                'id'         => 999997,
+                'id'         => self::SENTINEL_QB_ID,
                 'title'      => $title,
                 'created_at' => $created_at,
             ],
-            'flash' => 'Item #999997' . ($existed ? ' updated' : ' created') . ' ✓',
+            'flash' => 'Item #' . self::SENTINEL_QB_ID . ' saved ✓',
         ]);
 
         return Response::html($html);

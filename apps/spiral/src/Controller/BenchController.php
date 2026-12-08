@@ -255,19 +255,14 @@ class BenchController
      *
      * Same render treatment as POST /items: detail template + flash, so the
      * two HTML write endpoints stay symmetric (POST /api/items remains the
-     * pure JSON write measurement). The ON CONFLICT upsert stays as-is; the
-     * EXISTS probe distinguishes INSERT from UPDATE for the flash.
+     * pure JSON write measurement). ONE statement: onConflict('id') resolves
+     * INSERT vs UPDATE in the engine, so no probe precedes it.
      */
     public function createQb(): Response
     {
         $now = \date('Y-m-d H:i:s') . ' #' . \random_int(1000, 9999);
 
-        $existed = $this->db->select()
-            ->from('items')
-            ->where('id', self::SENTINEL_QB_ID)
-            ->limit(1)
-            ->fetchAll() !== [];
-
+        // ONE statement, no probe: onConflict('id') resolves insert vs update.
         $this->db->insert('items')
             ->values([
                 'id'         => self::SENTINEL_QB_ID,
@@ -284,7 +279,7 @@ class BenchController
                     'title'      => 'Created Item ' . $now,
                     'created_at' => $now,
                 ],
-                'flash' => 'Item #' . self::SENTINEL_QB_ID . ($existed ? ' updated' : ' created') . ' ✓',
+                'flash' => 'Item #' . self::SENTINEL_QB_ID . ' saved ✓',
             ])),
         );
     }

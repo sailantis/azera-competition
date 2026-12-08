@@ -34,6 +34,15 @@ final class Item extends Model
     protected $returnType = ItemEntity::class;
     protected $useSoftDeletes = false;
     protected $useTimestamps = false;
-    protected $allowedFields = ['title', 'created_at'];
+
+    /**
+     * `id` is listed because this model writes a CALLER-ASSIGNED primary key
+     * (the benchmark's fixed sentinel row). `insert()` runs the values through
+     * doProtectFieldsForInsert(), which is the same doProtectFields() filter,
+     * so anything absent here is silently dropped: `id` used to be missing and
+     * the INSERT became an autoincrement row while the sentinel stayed absent.
+     * A production model with a database-generated key would leave it out.
+     */
+    protected $allowedFields = ['id', 'title', 'created_at'];
     protected $useAutoIncrement = true;
 }

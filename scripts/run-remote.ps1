@@ -599,9 +599,11 @@ function Resolve-FetchedStamp([string]$DatasetPath, [string]$Field, [scriptblock
         $reader = @'
 <?php
 $d = json_decode((string) file_get_contents($argv[1]), true);
-// Dotted path: `azera_framework_ref` is a top-level env key, while the clarity
-// ref lives at `engine_versions.clarity.ref`. One reader for both, because a
-// second copy of this logic is a second place to get the nesting wrong.
+// Dotted path: `frameworks.azera.ref` is nested under `env.frameworks`, while
+// the clarity ref lives at `env.azera_dependencies.clarity.ref` in the suite
+// dataset and `env.engine_versions.clarity.ref` in the view-engine one. One
+// reader for all three, because a second copy of this logic is a second place
+// to get the nesting wrong.
 $node = $d['env'] ?? [];
 foreach (explode('.', $argv[2]) as $seg) {
     if (!is_array($node) || !array_key_exists($seg, $node)) { echo ''; exit(0); }
@@ -809,6 +811,18 @@ foreach (['sailantis/azera-framework', 'sailantis/clarity-engine'] as $name) {
         Write-Host "==> azera-framework ref: $FrameworkRef" -ForegroundColor Cyan
     }
 
+    # Clarity is the SECOND path repository azera renders through, and it ships on
+    # its own schedule: two runs can stamp the same framework ref and still have
+    # executed different Clarity builds. `env.azera_dependencies.clarity.ref`
+    # exists to tell those apart, and it can only do that if the ref is stated
+    # here -- the VM has no .git for it either.
+    if ($ClarityRef -eq '') {
+        Write-Warning 'could not determine the clarity-engine ref; the dataset will stamp it as unknown'
+    }
+    else {
+        Write-Host "==> clarity-engine ref: $ClarityRef" -ForegroundColor Cyan
+    }
+
     Write-Host "==> launching benchmark in tmux (log: bench-run.log, out: ${OutName}.json)..." -ForegroundColor Cyan
     # The tmux session detaches immediately, so a run-http.php that rejects its arguments
     # (an unknown --servers value, a bad option) dies in the background and the launcher
@@ -818,7 +832,7 @@ foreach (['sailantis/azera-framework', 'sailantis/clarity-engine'] as $name) {
     # PATH is prefixed for the same reason as composer/rr above: the tmux shell is
     # a fresh non-interactive bash, so ~/bin is not on PATH there either.
     $homeBin = [char]36 + 'HOME/bin:'
-    ssh $SshTarget "tmux kill-session -t bench 2>/dev/null; tmux new -d -s bench 'cd $RemoteDir && export PATH=`"$homeBin`$PATH`" && AZERA_FRAMEWORK_REF=$FrameworkRef php scripts/run-http.php --apps=$Apps --servers=$Servers --php-cli=$PhpCli --php-fpm=$PhpFpm $budgetArgs --out=$OutPrefix > bench-run.log 2>&1'"
+    ssh $SshTarget "tmux kill-session -t bench 2>/dev/null; tmux new -d -s bench 'cd $RemoteDir && export PATH=`"$homeBin`$PATH`" && AZERA_FRAMEWORK_REF=$FrameworkRef CLARITY_ENGINE_REF=$ClarityRef php scripts/run-http.php --apps=$Apps --servers=$Servers --php-cli=$PhpCli --php-fpm=$PhpFpm $budgetArgs --out=$OutPrefix > bench-run.log 2>&1'"
     if ($LASTEXITCODE -ne 0) { throw 'tmux launch failed' }
 
     Start-Sleep -Seconds 3
@@ -876,6 +890,14 @@ function Get-Results {
     $stamp = Resolve-FetchedStamp (Join-Path $local "$OutName.json") 'frameworks.azera.ref' { $null }
     if ($stamp) { Write-Host "    measured azera-framework: $stamp" -ForegroundColor DarkGray }
     else { Write-Warning "the fetched dataset declares no azera version; it will publish without one" }
+
+    # Printed for the same reason as the framework stamp, and separately because
+    # it is a separate build: azera's rendering rows execute Clarity, so a
+    # dataset that names the framework but not the engine cannot answer "which
+    # code produced this number" for the pages that render.
+    $clStamp = Resolve-FetchedStamp (Join-Path $local "$OutName.json") 'azera_dependencies.clarity.ref' { $null }
+    if ($clStamp) { Write-Host "    measured clarity-engine:  $clStamp" -ForegroundColor DarkGray }
+    else { Write-Warning "the fetched dataset declares no clarity version; azera rendering rows are unattributed" }
 
     Write-Host '==> regenerating report locally...' -ForegroundColor Cyan
     Push-Location $Root
@@ -1157,7 +1179,7 @@ function Get-ViewEngineResults {
 if ($Run -and $ViewEngine) { $FrameworkRef = Get-AzeraFrameworkRef; $ClarityRef = Get-ClarityRef; Sync-Source; Invoke-ViewEngineRun; exit 0 }
 if ($Fetch -and $ViewEngine) { Get-ViewEngineResults; exit 0 }
 
-if ($Run) { $FrameworkRef = Get-AzeraFrameworkRef; Sync-Source; Invoke-RemoteRun; exit 0 }
+if ($Run) { $FrameworkRef = Get-AzeraFrameworkRef; $ClarityRef = Get-ClarityRef; Sync-Source; Invoke-RemoteRun; exit 0 }
 if ($Status) { Show-Status; exit 0 }
 if ($Fetch) { Get-Results; exit 0 }
 

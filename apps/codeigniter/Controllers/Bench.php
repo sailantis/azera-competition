@@ -158,39 +158,53 @@ final class Bench extends BaseController
      * POST /items — upsert the sentinel item via the ORM / model, render
      * the item detail template with a flash message.
      *
-     * find-then-insert-or-update mirrors azera's Item::upsert() semantics
-     * with a fixed sentinel id so row count stays stable across runs.
+     * load -> write -> render, in the shape the other five ORMs use: find the
+     * entity, then write it. Fixed sentinel id so the row count stays stable
+     * across runs.
      *
-     * Unlike POST /api/items (pure JSON), this renders the item template
-     * with an inline flash banner ("created" on INSERT, "updated" after).
-     * The find-before-write already distinguishes INSERT vs UPDATE, so no
-     * extra probe is needed.
+     * Unlike POST /api/items (pure JSON), this renders the item template with an
+     * inline flash banner ("created" on INSERT, "updated" after). The find
+     * distinguishes the two, so no extra probe is needed -- it is the first half
+     * of the write, not a query added to label it.
      */
     public function create(): \CodeIgniter\HTTP\ResponseInterface|string
     {
         $model = new Item();
         $now = \date('Y-m-d H:i:s') . ' #' . \random_int(1000, 9999);
 
+        // This used to hydrate, then WRITE THROUGH THE BUILDER
+        // (`$model->db->table('items')->insert()/update()`), then re-read. That
+        // made the "ORM" row measure the query builder twice plus two hydration
+        // reads, and its write half was byte-identical to what POST /items-qb
+        // already measures. Writing through the model is what this row claims to
+        // compare.
         $existing = $model->find(self::SENTINEL_ORM_ID);
         $existed  = $existing !== null;
-        if ($existing === null) {
-            $model->db->table('items')->insert([
+
+        if ($existed) {
+            // UPDATE through the model layer. `title` only: `created_at` keeps
+            // its original value, which is what the other five do on the update
+            // path and what keeps the write a single-column diff.
+            $model->update(self::SENTINEL_ORM_ID, ['title' => 'Created Item ' . $now]);
+            $item = $existing;
+            $item->title = 'Created Item ' . $now;
+        } else {
+            // INSERT through the model layer, NOT via `$model->db->table()`.
+            //
+            // `Model::save()` cannot be used here: it decides update-vs-insert
+            // with shouldUpdate(), which returns true whenever the row's primary
+            // key is non-empty. Our sentinel id is always set, so save() would run
+            // UPDATE on a row that does not exist yet, affect zero rows, report
+            // success, and leave the INSERT undone. `insert()` is the explicit
+            // form, and its doProtectFieldsForInsert() keeps the supplied id.
+            $model->insert([
                 'id'         => self::SENTINEL_ORM_ID,
                 'title'      => 'Created Item ' . $now,
                 'created_at' => $now,
             ]);
-        } else {
-            $model->db->table('items')
-                ->where('id', self::SENTINEL_ORM_ID)
-                ->update(['title' => 'Created Item ' . $now]);
-        }
 
-        // Re-read through the Model so the template is handed the same hydrated
-        // entity shape `/items` uses, exactly like the other five apps (whose
-        // write paths persist and then render the entity they just wrote).
-        // Constructing a literal object here instead would make POST the one
-        // items endpoint that skips hydration.
-        $item = $model->find(self::SENTINEL_ORM_ID);
+            $item = $model->find(self::SENTINEL_ORM_ID);
+        }
 
         return view('item', [
             'title' => 'Item ' . self::SENTINEL_ORM_ID,
@@ -246,17 +260,14 @@ final class Bench extends BaseController
      *
      * Same render treatment as POST /items: detail template + flash, so the
      * two HTML write endpoints stay symmetric (POST /api/items remains the
-     * pure JSON write measurement). The upsert() is a plain write — the
-     * EXISTS probe distinguishes INSERT from UPDATE for the flash.
+     * pure JSON write measurement). ONE statement: upsert() resolves INSERT
+     * vs UPDATE in the engine, so no probe precedes it.
      */
     public function createQb(): \CodeIgniter\HTTP\ResponseInterface|string
     {
         $title = 'Created Item ' . date('Y-m-d H:i:s') . ' #' . random_int(1000, 9999);
 
-        $existed = $this->db()->table('items')
-            ->where('id', self::SENTINEL_QB_ID)
-            ->countAllResults() > 0;
-
+        // ONE statement, no probe: upsert() resolves insert vs update.
         $this->db()->table('items')->upsert([
             'id'         => self::SENTINEL_QB_ID,
             'title'      => $title,
@@ -270,7 +281,7 @@ final class Bench extends BaseController
                 'title'      => $title,
                 'created_at' => date('Y-m-d H:i:s'),
             ],
-            'flash' => 'Item #' . self::SENTINEL_QB_ID . ($existed ? ' updated' : ' created') . ' ✓',
+            'flash' => 'Item #' . self::SENTINEL_QB_ID . ' saved ✓',
         ] + $this->viewGlobals());
     }
 

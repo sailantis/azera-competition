@@ -28,6 +28,24 @@ use Psr\SimpleCache\CacheInterface;
 class Bootstrap
 {
     /**
+     * The four sentinel rows the write endpoints address, one per route, so
+     * no two write rows ever measure a write to the same row:
+     *
+     *   POST /items          -> SENTINEL_ORM_ID    (HTML, ORM)
+     *   POST /items-qb       -> SENTINEL_QB_ID     (HTML, query builder)
+     *   POST /api/items      -> SENTINEL_API_ID    (JSON, ORM)
+     *   GET  /features/*-tx  -> SENTINEL_FEATURE_ID (AOP transaction demo)
+     *
+     * The values are the same in all seven apps. These were literals
+     * scattered across the controller and the services — the same drift that
+     * let another app's API row write the row its ORM row owns.
+     */
+    public const SENTINEL_ORM_ID     = 999999;
+    public const SENTINEL_QB_ID      = 999997;
+    public const SENTINEL_API_ID     = 999998;
+    public const SENTINEL_FEATURE_ID = 888800;
+
+    /**
      * Wiring memo — static so it survives the fresh AppContext a
      * worker-mode re-bootstrap would otherwise create. The route table is
      * static data (like CI4's RouteCollection service): re-registering
@@ -71,8 +89,23 @@ class Bootstrap
 
         // --- Database (SQLite) ---
         // Use a factory so we can configure PRAGMAs right after connecting.
-        $ctx->dbManager()->set('default', function () use ($dbPath) {
+        //
+        // The statement cache stays OFF for every published run. It is
+        // EXPERIMENTAL and its end-to-end effect is below this harness's noise
+        // floor (see Database::useStatementCache() for the measurements), so
+        // enabling it would move published numbers by an amount the run cannot
+        // distinguish from zero.
+        //
+        // The switch exists so a future A/B can measure the two arms on this app
+        // without editing the app: AZERA_STATEMENT_CACHE=1 turns it on. It is
+        // read from the environment, so a run that does not set it is unchanged.
+        $statementCache = getenv('AZERA_STATEMENT_CACHE') === '1';
+
+        $ctx->dbManager()->set('default', function () use ($dbPath, $statementCache) {
             $db = new Database('sqlite:' . $dbPath);
+            if ($statementCache) {
+                $db->useStatementCache();
+            }
             // WAL + busy timeout so POST (write) iterations don't lock.
             $db->query('PRAGMA journal_mode = WAL');
             $db->query('PRAGMA busy_timeout = 5000');
@@ -188,15 +221,6 @@ class Bootstrap
                     $r->get('/', '::indexAction');
                     $r->get('/items', '::listAction');
                     $r->get('/items/{id:int}', '::showAction');
-
-                    // New ORM stack endpoints (Model facade over the EM pipeline)
-                    // Deactivated (2026-09-05) — the listOrmAction/showOrmAction/
-                    // createOrmAction actions stay in BenchController for the next
-                    // comparison run; re-enable these three routes to bring the
-                    // /items-orm paths back.
-                    // $r->get('/items-orm', '::listOrmAction');
-                    // $r->get('/items-orm/{id:int}', '::showOrmAction');
-                    // $r->post('/items-orm', '::createOrmAction');
 
                     // Query Builder endpoints (no model hydration)
                     $r->get('/items-qb', '::listQbAction');

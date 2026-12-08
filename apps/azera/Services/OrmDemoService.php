@@ -16,6 +16,7 @@
 
 namespace App\Azera\Services;
 
+use App\Azera\Bootstrap;
 use App\Azera\Models\Item;
 use Azera\AppContext;
 use Azera\Db\Event\QueryExecuted;
@@ -39,7 +40,7 @@ class OrmDemoService
     {
         $this->log->clear();
 
-        $sentinelId = 999999;
+        $sentinelId = Bootstrap::SENTINEL_ORM_ID;
         $em         = $this->ctx->entityManager();
 
         // 1) Load — heap probe first, then one SELECT via the Store seam

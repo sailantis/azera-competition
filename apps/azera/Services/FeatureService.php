@@ -10,6 +10,7 @@
 
 namespace App\Azera\Services;
 
+use App\Azera\Bootstrap;
 use Azera\Aop\Advised;
 use Azera\Aop\Cache;
 use Azera\Aop\Transactional;
@@ -18,8 +19,13 @@ use Azera\Db\Query;
 
 class FeatureService implements Advised
 {
-    /** Fixed row used by every feature-demo write — the row count stays stable across benchmark runs. */
-    public const FEATURE_SENTINEL_ID = 888800;
+    /**
+     * Fixed row used by every feature-demo write — the row count stays stable
+     * across benchmark runs. Aliased to the shared table so there is ONE list
+     * of sentinel ids per app: a literal here and a literal in the controllers
+     * is how one app's API row ended up writing the row its ORM row owns.
+     */
+    public const FEATURE_SENTINEL_ID = Bootstrap::SENTINEL_FEATURE_ID;
 
     /**
      * Cache key of the cached COUNT.

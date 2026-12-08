@@ -192,6 +192,41 @@ final class ProvenanceRefTest extends TestCase
     }
 
     /**
+     * BOTH refs reach the suite run, not just the framework's.
+     *
+     * `azera_dependencies.clarity.ref` only says something if the launcher states
+     * it: the VM's clarity tree has no `.git` (it is in the sync's `rm -rf` list),
+     * so `clarityEngineRef()` falls through to null and the dataset records
+     * `{"clarity": {"ref": null}}` — a rendering benchmark that cannot name the
+     * renderer. That is not hypothetical: the 2026-12-07 20:26 run stamped null
+     * on every row while the framework ref was correct, because only
+     * `AZERA_FRAMEWORK_REF` was exported on the `run-http.php` line. The
+     * view-engine path had exported both all along, which is why the gap was
+     * invisible: the other harness was fine.
+     *
+     * Asserted on the CODE, so the prose above (which names the missing variable)
+     * cannot satisfy its own test.
+     */
+    public function testTheSuiteRunReceivesBothRefs(): void
+    {
+        $code = self::launcherCode();
+
+        self::assertStringContainsString(
+            'AZERA_FRAMEWORK_REF=$FrameworkRef CLARITY_ENGINE_REF=$ClarityRef php scripts/run-http.php',
+            $code,
+            'run-http.php must receive BOTH refs: clarity has no .git on the VM, so an '
+                . 'unexported ref publishes as null and the rendering rows lose their build'
+        );
+
+        self::assertStringContainsString(
+            '$FrameworkRef = Get-AzeraFrameworkRef; $ClarityRef = Get-ClarityRef; Sync-Source; Invoke-RemoteRun',
+            $code,
+            'the suite -Run path must RESOLVE the clarity ref; exporting a variable that was '
+                . 'never assigned just moves the null one step earlier'
+        );
+    }
+
+    /**
      * A rename is judged by its TARGET, which is the path that ships.
      *
      * Porcelain v1 writes `XY old -> new`. Testing the whole line would test the

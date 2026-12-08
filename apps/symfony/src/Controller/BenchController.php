@@ -250,8 +250,8 @@ class BenchController extends AbstractController
      *
      * Same render treatment as POST /items: detail template + flash, so the
      * two HTML write endpoints stay symmetric (POST /api/items remains the
-     * pure JSON write measurement). The EXISTS probe distinguishes INSERT
-     * from UPDATE for the flash.
+     * pure JSON write measurement). ONE statement: the upsert resolves INSERT
+     * vs UPDATE in the engine, so no probe precedes it.
      */
     public function createQb(): Response
     {
@@ -262,12 +262,7 @@ class BenchController extends AbstractController
         static $counter = 0;
         $now = \date('Y-m-d H:i:s') . '.' . \microtime(true) . '.' . ++$counter;
 
-        $existed = (bool) $this->connection->fetchOne(
-            'SELECT COUNT(*) FROM items WHERE id = :id',
-            ['id' => self::SENTINEL_QB_ID],
-            ['id' => \Doctrine\DBAL\ParameterType::INTEGER],
-        );
-
+        // ONE statement, no probe: ON CONFLICT DO UPDATE resolves it itself.
         $this->connection->executeStatement(
             'INSERT INTO items (id, title, created_at) VALUES (:id, :title, :created_at)
              ON CONFLICT(id) DO UPDATE SET title = :title, created_at = :created_at',
@@ -285,7 +280,7 @@ class BenchController extends AbstractController
                 'title'      => 'Created Item ' . $now,
                 'created_at' => $now,
             ],
-            'flash' => 'Item #' . self::SENTINEL_QB_ID . ($existed ? ' updated' : ' created') . ' ✓',
+            'flash' => 'Item #' . self::SENTINEL_QB_ID . ' saved ✓',
         ]));
     }
 

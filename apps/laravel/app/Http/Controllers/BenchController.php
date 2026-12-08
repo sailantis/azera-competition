@@ -211,15 +211,14 @@ class BenchController
      *
      * Same render treatment as POST /items: detail template + flash, so the
      * two HTML write endpoints stay symmetric (POST /api/items remains the
-     * pure JSON write measurement). The EXISTS probe distinguishes INSERT
-     * from UPDATE for the flash.
+     * pure JSON write measurement). ONE statement: the upsert resolves INSERT
+     * vs UPDATE in the engine, so no probe precedes it.
      */
     public function createQb(): View
     {
         $now = \date('Y-m-d H:i:s') . ' #' . \random_int(1000, 9999);
 
-        $existed = DB::table('items')->where('id', self::SENTINEL_QB_ID)->exists();
-
+        // ONE statement, no probe: the upsert resolves insert vs update itself.
         DB::table('items')->upsert(
             [
                 'id'         => self::SENTINEL_QB_ID,
@@ -236,7 +235,7 @@ class BenchController
                 'title'      => 'Created Item ' . $now,
                 'created_at' => $now,
             ],
-            'flash' => 'Item #' . self::SENTINEL_QB_ID . ($existed ? ' updated' : ' created') . ' ✓',
+            'flash' => 'Item #' . self::SENTINEL_QB_ID . ' saved ✓',
         ]);
     }
 

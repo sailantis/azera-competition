@@ -44,8 +44,23 @@ use Phalcon\Storage\SerializerFactory;
 final class Bootstrap
 {
     public const PAGE_SIZE = 20;
+
+    /**
+     * The three sentinel rows the write endpoints address, one per route, so
+     * no two write rows ever measure a write to the same row:
+     *
+     *   POST /items       -> SENTINEL_ORM_ID  (HTML, ORM)
+     *   POST /items-qb    -> SENTINEL_QB_ID   (HTML, query builder)
+     *   POST /api/items   -> SENTINEL_API_ID  (JSON, ORM)
+     *
+     * The values are the same in all seven apps. They were duplicated as
+     * literals here; ApiController then reused SENTINEL_ORM_ID for the API
+     * row, which silently made POST /api/items write the row POST /items
+     * owns.
+     */
     public const SENTINEL_ORM_ID = 999999;
-    public const SENTINEL_QB_ID = 999997;
+    public const SENTINEL_QB_ID  = 999997;
+    public const SENTINEL_API_ID = 999998;
 
     /** Namespace the dispatcher resolves controller classes in. */
     public const CONTROLLER_NAMESPACE = 'App\\Phalcon\\Controller';

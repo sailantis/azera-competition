@@ -59,6 +59,52 @@ final class ProbeTransportTest extends TestCase
     }
 
     /**
+     * The block warm-up is DRIVEN by the resident-worker answer, not by a server name.
+     *
+     * A freshly started resident transport is several times slower for its first ~200
+     * requests and settles from there. Measured on floor-volucer-attach — which boots
+     * NO framework — the median is 162 us against a p95 of 540 us, so this is the
+     * transport and not any entrant's code. It is also POSITION-dependent: on freshly
+     * started servers whichever of `/api/routing/1` and `/echo` was measured first
+     * carried ~356 us against the other's ~180, and swapping the order swapped the
+     * cost. The first label in a block therefore absorbs it unless something discards
+     * a full iteration first.
+     *
+     * The guard has to stay keyed on `probeUsesHeaders()` rather than `$server === 'rr'`
+     * for the same reason the three decisions above do: a name test would warm the
+     * wrong arms as soon as another resident backend is added, and warming a
+     * per-request arm would spend wall time for nothing (its process is new by
+     * definition).
+     *
+     * Asserted on the SOURCE, because the failure mode is a number that is quietly
+     * 70% too high on one row and perfectly plausible everywhere else.
+     */
+    public function testTheBlockWarmUpFollowsTheResidentWorkerAnswer(): void
+    {
+        $src = (string) file_get_contents(
+            str_replace('\\', '/', dirname(__DIR__)) . '/scripts/http-bench.php'
+        );
+
+        self::assertStringContainsString(
+            '$warmBlock = !$bootOnly && !$memOnly && probeUsesHeaders($probeKind);',
+            $src,
+            'the block warm-up must be gated on probeUsesHeaders(), not on a server name'
+        );
+
+        // The discard must be a FULL iteration: one request is far short of the ~200
+        // the settling curve needs, and a fixed count would silently stop being enough
+        // as the budget changed.
+        self::assertStringContainsString(
+            'for ($i = 0; $i < $itersPerRun; $i++) {',
+            $src,
+            'the discard must run $itersPerRun requests, so it scales with the budget'
+        );
+
+        // Only the first label: by the second, a full iteration has already gone by.
+        self::assertStringContainsString('$firstLabel', $src);
+    }
+
+    /**
      * Every arm's probe kind is mapped, and the two mappings agree.
      *
      * Duplicated deliberately: run-http.php CLEARS boot-<kind>-<app>.jsonl before a

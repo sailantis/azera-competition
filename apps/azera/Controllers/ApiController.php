@@ -16,12 +16,14 @@
 
 namespace App\Azera\Controllers;
 
+use App\Azera\Bootstrap;
 use App\Azera\Models\Item;
 use Azera\Core\Controller;
 use Azera\Http\Response;
 
 class ApiController extends Controller
 {
+    private const SENTINEL_API_ID = Bootstrap::SENTINEL_API_ID;
     /**
      * GET /api/items — list items as a JSON array (hydrated entities).
      *
@@ -96,7 +98,7 @@ class ApiController extends Controller
     public function createAction(): Response
     {
         $item = Item::upsert([
-            'id'         => 999998,
+            'id'         => self::SENTINEL_API_ID,
             'title'      => 'API Item ' . date('Y-m-d H:i:s') . ' #' . random_int(1000, 9999),
             'created_at' => date('Y-m-d H:i:s'),
         ]);

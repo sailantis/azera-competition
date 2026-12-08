@@ -489,9 +489,19 @@ final class BenchmarkConfig
             'orm'            => 'loads one page of the 1,000 seeded rows through each framework\'s '
                 . 'ORM / Active Record layer: 20 items plus a COUNT for the pagination total. '
                 . 'The `-fast` band repeats that page with hydration switched off, so the cost '
-                . 'of building one object per row can be read directly instead of inferred.',
+                . 'of building one object per row can be read directly instead of inferred. '
+                . 'These rows run with each framework\'s DEFAULT driver configuration. Azera '
+                . 'ships an opt-in prepared-statement cache (`Database::useStatementCache()`) '
+                . 'and it is DELIBERATELY DISABLED here: it is experimental, and its end-to-end '
+                . 'effect on these endpoints measured below the run-to-run spread '
+                . '(+13 us to -19 us, sign flips between runs), so enabling it would move '
+                . 'published numbers by an amount the harness cannot distinguish from zero. '
+                . 'The isolated per-statement win is real and driver-dependent, so it is worth '
+                . 'revisiting on PostgreSQL or MySQL, where it measured 50-70%.',
             'query-builder'  => 'builds the same page of 20 items with each framework\'s query builder '
-                . 'instead of its ORM, so the two data-access styles can be compared directly.',
+                . 'instead of its ORM, so the two data-access styles can be compared directly. '
+                . 'Azera\'s prepared-statement cache is disabled here for the same reason as '
+                . 'above: experimental, and below this harness\'s noise floor.',
             'rest-api'       => 'serves the same page of items as a JSON response rather than HTML, '
                 . 'which adds serialization to the ORM work. The `-fast` band repeats that response '
                 . 'with hydration switched off, so serialization cost and hydration cost can be '

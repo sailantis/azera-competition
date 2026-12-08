@@ -205,8 +205,6 @@ final class BenchController extends Controller
             'bind'       => ['id' => self::SENTINEL_ORM_ID],
         ]);
 
-        $existed = $item !== null;
-
         if ($item === null) {
             $item = new Item();
             $item->id = self::SENTINEL_ORM_ID;
@@ -219,7 +217,7 @@ final class BenchController extends Controller
         $this->view->setVars([
             'title' => self::title('create', $item),
             'item'  => $item,
-            'flash' => $existed ? 'updated' : 'created',
+            'flash' => 'saved',
         ]);
     }
 
@@ -299,10 +297,18 @@ final class BenchController extends Controller
     }
 
     /**
-     * POST /items-qb — upsert the query-builder sentinel, no ORM involved.
+     * POST /items-qb — write the query-builder sentinel, no ORM involved.
      *
-     * Load-then-save through the builder: the SELECT decides INSERT vs UPDATE,
-     * so the row count stays stable and the flash names what actually happened.
+     * TWO statements, because Phalcon's DataMapper has no upsert: `newSelect`,
+     * then `newUpdate` or `newInsert`. Every other entrant resolves this in ONE
+     * statement (`ON CONFLICT ... DO UPDATE`, `upsert()`, or an `epilog` -- see each
+     * app's QB write action), so this row measures a genuine capability gap in
+     * Phalcon's builder rather than a difference the harness invented.
+     *
+     * The SELECT is the reason the gap is visible at all: it is load-then-save,
+     * which is what a caller must write when the builder offers no atomic
+     * insert-or-update. It also carries the race that an upsert would not, which
+     * is the honest shape to measure — not a defect introduced here.
      */
     public function createQbAction(): void
     {
@@ -347,7 +353,7 @@ final class BenchController extends Controller
         $this->view->setVars([
             'title' => self::title('createQb', $item),
             'item'  => $item,
-            'flash' => $existed ? 'updated' : 'created',
+            'flash' => 'saved',
         ]);
     }
 

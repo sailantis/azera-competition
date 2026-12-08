@@ -127,6 +127,41 @@ if ($memOnly) {
 $measured = [];
 $peakMem  = 0;
 
+// --- Block warm-up: one discarded iteration of the first label --------------
+//
+// Resident arms need this and per-request arms do not, so the decision is made
+// once here rather than inside the loop: probeUsesHeaders() answers "does this
+// arm hold a resident worker", which is exactly the condition under which a cold
+// transport can end up inside the timed rows.
+//
+// WHAT IT FIXES, measured on floor-volucer-attach -- a worker that boots
+// NOTHING, so this is the transport and not any framework: median 162 us against
+// p95 540 us, i.e. the first requests after a fresh start are several times
+// slower than the settled rate. The settling curve needs roughly 200 requests:
+//
+//   0-19 355us   20-39 533   40-59 426   60-79 338   80-99 206
+//   100-119 266  120-139 490 140-159 550 160-179 379 180-199 252  200+ 179
+//
+// It is POSITION-dependent, not endpoint-dependent: on freshly started servers,
+// whichever of /api/routing/1 and /echo ran first carried ~356 us against the
+// other's ~180, and swapping the order swapped the cost. So the label measured
+// FIRST absorbs it, and no per-label warm-up can prevent that -- the per-label
+// warm-up runs immediately before its own label's loop, i.e. after the damage is
+// already inside the previous label's samples.
+//
+// WHY A DISCARDED FULL ITERATION rather than a fixed number of warm-up requests.
+// One iteration is $itersPerRun requests, so the discarded span scales with the
+// budget instead of being a constant that happens to be enough today: 300 at
+// 100x3 and 10,000 at 1000x10. Both are comfortably past the ~200 the curve
+// needs, and neither has to be re-tuned when the budget or the endpoint count
+// changes. The cost is one iteration's wall time -- what the run already spends
+// once per label.
+//
+// Only the FIRST label is warmed. By the time the second label starts the
+// transport has served at least one full iteration, so a second discard would
+// buy nothing.
+$warmBlock = !$bootOnly && !$memOnly && probeUsesHeaders($probeKind);
+
 // --boot-only: skip the latency loop. The boot probe below then runs against
 // a server that has already served the warm-up requests it needs to be ready.
 if ($bootOnly) {
@@ -213,9 +248,22 @@ if ($memOnly) {
     exit($memRows === [] ? 1 : 0);
 }
 
+$firstLabel = true;
 foreach ($bootOnly ? [] : $requests as [$method, $uri]) {
     $reqLabel = "{$method} {$uri}";
     echo "  [{$modeName}] {$reqLabel} — {$itersPerRun}x{$runs}\n";
+
+    // The discarded iteration described above. Counted and reported so a reader
+    // can tell a warmed block from an unwarmed one; the samples are dropped
+    // entirely, so nothing enters $runMeans or $allTimes.
+    if ($warmBlock && $firstLabel) {
+        echo "    discarding 1 iteration ({$itersPerRun} requests) to settle the transport\n";
+        for ($i = 0; $i < $itersPerRun; $i++) {
+            $t = httpTimedRequest($baseUrl, $method, $uri);
+            abortIfBroken($server, $appKey, $reqLabel, $t['body'], $t['status']);
+        }
+    }
+    $firstLabel = false;
 
     // Warm-up: real deployments compile routes/templates on first hit —
     // untimed, and more of it than the in-process harness needs (1 request

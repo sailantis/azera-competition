@@ -24,6 +24,7 @@ final class ApiController extends Controller
 {
     private const PAGE_SIZE = Bootstrap::PAGE_SIZE;
     private const SENTINEL_ORM_ID = Bootstrap::SENTINEL_ORM_ID;
+    private const SENTINEL_API_ID = Bootstrap::SENTINEL_API_ID;
 
     /**
      * A JSON controller has no templates, and Phalcon's documented way to say so
@@ -129,7 +130,14 @@ final class ApiController extends Controller
     }
 
     /**
-     * POST /api/items — upsert the sentinel row and return it as JSON.
+     * POST /api/items — upsert the API sentinel row and return it as JSON.
+     *
+     * Uses the API sentinel, not the ORM one: every other app writes 999998
+     * here and 999999 on POST /items, so the two rows address different
+     * rows. Sharing SENTINEL_ORM_ID made this action write the row that
+     * POST /items owns — a row that already exists after the first write —
+     * so Phalcon could be measured doing an UPDATE where the others do an
+     * INSERT, and its API row and ORM row were the same row.
      */
     public function createAction(): string
     {
@@ -137,15 +145,15 @@ final class ApiController extends Controller
 
         $item = Item::findFirst([
             'conditions' => 'id = :id:',
-            'bind'       => ['id' => self::SENTINEL_ORM_ID],
+            'bind'       => ['id' => self::SENTINEL_API_ID],
         ]);
 
         if ($item === null) {
             $item = new Item();
-            $item->id = self::SENTINEL_ORM_ID;
+            $item->id = self::SENTINEL_API_ID;
         }
 
-        $item->title      = 'Created Item ' . $now;
+        $item->title      = 'API Item ' . $now;
         $item->created_at = $now;
         $item->save();
 
